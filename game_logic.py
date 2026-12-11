@@ -1,0 +1,620 @@
+"""Core game logic, physics, and scoring rules for Bird Striker (バードストライカー)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import math
+import random
+from typing import Literal
+
+
+OutcomeType = Literal["CRASH", "EMERGENCY_LANDING"]
+WeatherId = Literal["CLEAR", "RAIN_FOG", "STORM"]
+TerrainId = Literal["PLAINS", "OCEAN", "MOUNTAIN", "CITY"]
+
+
+@dataclass(frozen=True)
+class BirdSpec:
+    id: str
+    name_jp: str
+    name_en: str
+    description: str
+    base_speed: float
+    min_speed: float
+    max_speed: float
+    turn_rate: float
+    boost_accel: float
+    max_durability: float
+    energy_efficiency: float  # < 1.0 uses less energy
+    color_rgba: tuple[float, float, float, float]
+
+
+@dataclass(frozen=True)
+class BombLoadSpec:
+    level: int
+    name_jp: str
+    bomb_count: int
+    energy_multiplier: float
+    destructive_power: float
+    mass_sink_penalty: float
+
+
+@dataclass(frozen=True)
+class BatteryCapSpec:
+    id: str
+    name_jp: str
+    capacity: float
+    weight_drag: float
+    score_bonus: float
+
+
+@dataclass(frozen=True)
+class WeatherSpec:
+    id: WeatherId
+    name_jp: str
+    score_multiplier: float
+    wind_turbulence: float
+    fog_density: float
+    sky_color: tuple[float, float, float, float]
+
+
+@dataclass(frozen=True)
+class TerrainSpec:
+    id: TerrainId
+    name_jp: str
+    score_multiplier: float
+    crash_bonus: float
+    ground_color: tuple[float, float, float, float]
+
+
+@dataclass(frozen=True)
+class PlaneSizeSpec:
+    id: str
+    name_jp: str
+    scale: float
+    min_passengers: int
+    max_passengers: int
+    crash_threshold: float
+    turbulence_strength: float
+    score_multiplier: float
+    speed: float
+
+
+BIRD_SPECS: list[BirdSpec] = [
+    BirdSpec(
+        id="falcon",
+        name_jp="隼型・ファルコン Mk-I",
+        name_en="FALCON MK-I",
+        description="高速滑空と素早い旋回。バランス型。",
+        base_speed=52.0,
+        min_speed=22.0,
+        max_speed=125.0,
+        turn_rate=78.0,
+        boost_accel=46.0,
+        max_durability=100.0,
+        energy_efficiency=1.0,
+        color_rgba=(0.25, 0.72, 0.95, 1.0),
+    ),
+    BirdSpec(
+        id="eagle",
+        name_jp="鷲型・イーグル Heavy",
+        name_en="EAGLE HEAVY",
+        description="高耐久装甲で後方乱気流に強い重機体。",
+        base_speed=46.0,
+        min_speed=20.0,
+        max_speed=112.0,
+        turn_rate=58.0,
+        boost_accel=40.0,
+        max_durability=165.0,
+        energy_efficiency=1.18,
+        color_rgba=(0.95, 0.62, 0.22, 1.0),
+    ),
+    BirdSpec(
+        id="swallow",
+        name_jp="燕型・スワロー Aero",
+        name_en="SWALLOW AERO",
+        description="低消費エネルギー・高機動だが乱気流に脆い。",
+        base_speed=56.0,
+        min_speed=24.0,
+        max_speed=138.0,
+        turn_rate=96.0,
+        boost_accel=52.0,
+        max_durability=68.0,
+        energy_efficiency=0.78,
+        color_rgba=(0.32, 0.92, 0.65, 1.0),
+    ),
+]
+
+
+BOMB_LOAD_SPECS: list[BombLoadSpec] = [
+    BombLoadSpec(
+        level=1,
+        name_jp="軽装 (1発)",
+        bomb_count=1,
+        energy_multiplier=0.80,
+        destructive_power=38.0,
+        mass_sink_penalty=0.0,
+    ),
+    BombLoadSpec(
+        level=2,
+        name_jp="標準 (2発)",
+        bomb_count=2,
+        energy_multiplier=1.05,
+        destructive_power=64.0,
+        mass_sink_penalty=1.4,
+    ),
+    BombLoadSpec(
+        level=3,
+        name_jp="重装 (4発)",
+        bomb_count=4,
+        energy_multiplier=1.40,
+        destructive_power=95.0,
+        mass_sink_penalty=3.0,
+    ),
+    BombLoadSpec(
+        level=4,
+        name_jp="過積載 (6発)",
+        bomb_count=6,
+        energy_multiplier=1.85,
+        destructive_power=132.0,
+        mass_sink_penalty=5.0,
+    ),
+]
+
+
+BATTERY_CAP_SPECS: list[BatteryCapSpec] = [
+    BatteryCapSpec(
+        id="compact",
+        name_jp="軽量上限 (100 Wh / +20%スコア)",
+        capacity=100.0,
+        weight_drag=0.0,
+        score_bonus=1.20,
+    ),
+    BatteryCapSpec(
+        id="standard",
+        name_jp="標準上限 (160 Wh / +0%)",
+        capacity=160.0,
+        weight_drag=0.04,
+        score_bonus=1.00,
+    ),
+    BatteryCapSpec(
+        id="extended",
+        name_jp="拡張上限 (240 Wh / 重負荷)",
+        capacity=240.0,
+        weight_drag=0.10,
+        score_bonus=0.90,
+    ),
+]
+
+
+WEATHER_SPECS: dict[WeatherId, WeatherSpec] = {
+    "CLEAR": WeatherSpec(
+        id="CLEAR",
+        name_jp="快晴",
+        score_multiplier=1.0,
+        wind_turbulence=0.2,
+        fog_density=0.00055,
+        sky_color=(0.35, 0.62, 0.90, 1.0),
+    ),
+    "RAIN_FOG": WeatherSpec(
+        id="RAIN_FOG",
+        name_jp="雨天・濃霧",
+        score_multiplier=1.25,
+        wind_turbulence=0.65,
+        fog_density=0.0022,
+        sky_color=(0.30, 0.38, 0.46, 1.0),
+    ),
+    "STORM": WeatherSpec(
+        id="STORM",
+        name_jp="暴風・雷雨",
+        score_multiplier=1.55,
+        wind_turbulence=1.25,
+        fog_density=0.0028,
+        sky_color=(0.14, 0.17, 0.24, 1.0),
+    ),
+}
+
+
+TERRAIN_SPECS: dict[TerrainId, TerrainSpec] = {
+    "PLAINS": TerrainSpec(
+        id="PLAINS",
+        name_jp="平野",
+        score_multiplier=0.90,
+        crash_bonus=-6.0,
+        ground_color=(0.24, 0.46, 0.22, 1.0),
+    ),
+    "OCEAN": TerrainSpec(
+        id="OCEAN",
+        name_jp="外洋",
+        score_multiplier=1.15,
+        crash_bonus=4.0,
+        ground_color=(0.08, 0.24, 0.44, 1.0),
+    ),
+    "MOUNTAIN": TerrainSpec(
+        id="MOUNTAIN",
+        name_jp="山岳",
+        score_multiplier=1.35,
+        crash_bonus=10.0,
+        ground_color=(0.34, 0.31, 0.28, 1.0),
+    ),
+    "CITY": TerrainSpec(
+        id="CITY",
+        name_jp="市街地",
+        score_multiplier=1.60,
+        crash_bonus=12.0,
+        ground_color=(0.28, 0.30, 0.34, 1.0),
+    ),
+}
+
+
+PLANE_SIZE_SPECS: list[PlaneSizeSpec] = [
+    PlaneSizeSpec(
+        id="regional",
+        name_jp="小型旅客機",
+        scale=0.85,
+        min_passengers=65,
+        max_passengers=110,
+        crash_threshold=62.0,
+        turbulence_strength=0.75,
+        score_multiplier=0.90,
+        speed=22.0,
+    ),
+    PlaneSizeSpec(
+        id="narrow",
+        name_jp="中型旅客機",
+        scale=1.15,
+        min_passengers=150,
+        max_passengers=220,
+        crash_threshold=84.0,
+        turbulence_strength=1.05,
+        score_multiplier=1.15,
+        speed=25.0,
+    ),
+    PlaneSizeSpec(
+        id="wide",
+        name_jp="大型旅客機",
+        scale=1.50,
+        min_passengers=280,
+        max_passengers=390,
+        crash_threshold=110.0,
+        turbulence_strength=1.40,
+        score_multiplier=1.40,
+        speed=28.0,
+    ),
+    PlaneSizeSpec(
+        id="jumbo",
+        name_jp="超大型ジャンボ",
+        scale=1.90,
+        min_passengers=420,
+        max_passengers=560,
+        crash_threshold=138.0,
+        turbulence_strength=1.80,
+        score_multiplier=1.75,
+        speed=30.0,
+    ),
+]
+
+
+@dataclass
+class PlaneTarget:
+    wave_index: int
+    size: PlaneSizeSpec
+    weather: WeatherSpec
+    terrain: TerrainSpec
+    altitude_m: float
+    passengers: int
+    pos: list[float]  # [x, y, z] in Panda3D world (Y forward, Z up)
+    heading_deg: float
+    skipped: bool = False
+    turbulence_triggered: bool = False
+    hit_radius: float = 14.0
+
+
+@dataclass
+class StrikeResult:
+    outcome: OutcomeType
+    casualties: int
+    total_passengers: int
+    altitude_m: float
+    alt_multiplier: float
+    terrain_name: str
+    terrain_multiplier: float
+    weather_name: str
+    weather_multiplier: float
+    plane_name: str
+    size_multiplier: float
+    outcome_multiplier: float
+    battery_bonus: float
+    total_points: int
+    rating_delta: float
+    rating_grade: str
+
+
+@dataclass
+class FlightState:
+    pos: list[float] = field(default_factory=lambda: [0.0, 0.0, 220.0])
+    heading_deg: float = 0.0
+    pitch_deg: float = -4.0
+    roll_deg: float = 0.0
+    speed: float = 52.0
+    battery: float = 160.0
+    max_battery: float = 160.0
+    durability: float = 100.0
+    max_durability: float = 100.0
+    score: int = 0
+    rating_score: float = 100.0
+    strikes: int = 0
+    crashes: int = 0
+    emergency_landings: int = 0
+    skipped_planes: int = 0
+    total_casualties: int = 0
+    turbulence_shake: float = 0.0
+    is_boosting: bool = False
+    game_over: bool = False
+    game_over_reason: str = ""
+
+
+def compute_energy_drain_rate(
+    bird: BirdSpec,
+    bomb_load: BombLoadSpec,
+    is_boosting: bool,
+) -> float:
+    """Return battery drain per second (Wh/s)."""
+    base_drain = 2.6 * bird.energy_efficiency * bomb_load.energy_multiplier
+    if is_boosting:
+        boost_drain = 11.5 * bird.energy_efficiency * bomb_load.energy_multiplier
+        return base_drain + boost_drain
+    return base_drain
+
+
+def altitude_multiplier(altitude_m: float) -> float:
+    """Higher altitude increases strike multiplier."""
+    if altitude_m < 140.0:
+        return 0.85
+    if altitude_m < 240.0:
+        return 1.05
+    if altitude_m < 340.0:
+        return 1.30
+    return 1.55
+
+
+def rating_grade_from_score(rating_score: float) -> str:
+    if rating_score >= 95.0:
+        return "S"
+    if rating_score >= 80.0:
+        return "A"
+    if rating_score >= 62.0:
+        return "B"
+    if rating_score >= 42.0:
+        return "C"
+    return "D"
+
+
+def generate_plane_target(
+    wave_index: int,
+    origin_pos: list[float],
+    heading_deg: float = 0.0,
+    rng: random.Random | None = None,
+) -> PlaneTarget:
+    """Spawn a passenger plane ahead of the player's current corridor."""
+    r = rng or random.Random()
+    size = r.choice(PLANE_SIZE_SPECS)
+    weather = r.choice(list(WEATHER_SPECS.values()))
+    terrain = r.choice(list(TERRAIN_SPECS.values()))
+    altitude_m = r.uniform(135.0, 360.0)
+    passengers = r.randint(size.min_passengers, size.max_passengers)
+
+    distance_ahead = r.uniform(250.0, 340.0)
+    lateral_offset = r.uniform(-70.0, 70.0)
+    rad = math.radians(heading_deg)
+    fwd_x = -math.sin(rad)
+    fwd_y = math.cos(rad)
+    right_x = math.cos(rad)
+    right_y = math.sin(rad)
+
+    px = origin_pos[0] + fwd_x * distance_ahead + right_x * lateral_offset
+    py = origin_pos[1] + fwd_y * distance_ahead + right_y * lateral_offset
+    pz = altitude_m
+
+    return PlaneTarget(
+        wave_index=wave_index,
+        size=size,
+        weather=weather,
+        terrain=terrain,
+        altitude_m=altitude_m,
+        passengers=passengers,
+        pos=[px, py, pz],
+        heading_deg=heading_deg + r.uniform(-16.0, 16.0),
+        hit_radius=12.5 * size.scale,
+    )
+
+
+def step_elytra_physics(
+    state: FlightState,
+    bird: BirdSpec,
+    bomb_load: BombLoadSpec,
+    battery_cap: BatteryCapSpec,
+    steer_yaw_rate: float,
+    steer_pitch_rate: float,
+    is_boosting: bool,
+    dt: float,
+    weather: WeatherSpec | None = None,
+) -> None:
+    """Advance Elytra-like flight physics and battery consumption by dt seconds."""
+    if state.game_over or dt <= 0.0:
+        return
+
+    dt = min(dt, 0.05)
+    state.is_boosting = is_boosting
+
+    # Battery drain & forced game over at 0
+    drain = compute_energy_drain_rate(bird, bomb_load, is_boosting)
+    state.battery = max(0.0, state.battery - drain * dt)
+    if state.battery <= 0.0:
+        state.battery = 0.0
+        state.game_over = True
+        state.game_over_reason = "バッテリー切れ (BATTERY DEPLETED)"
+        return
+
+    # Mouse steering (Elytra feel)
+    state.heading_deg = (state.heading_deg + steer_yaw_rate * bird.turn_rate * dt) % 360.0
+    target_pitch = state.pitch_deg + steer_pitch_rate * bird.turn_rate * 0.78 * dt
+    state.pitch_deg = max(-72.0, min(68.0, target_pitch))
+
+    # Roll banks naturally with yaw input
+    desired_roll = max(-52.0, min(52.0, -steer_yaw_rate * 42.0))
+    state.roll_deg += (desired_roll - state.roll_deg) * min(1.0, 7.5 * dt)
+
+    # Turbulence decay + ambient weather jitter
+    if state.turbulence_shake > 0.0:
+        state.turbulence_shake = max(0.0, state.turbulence_shake - 1.8 * dt)
+
+    pitch_rad = math.radians(state.pitch_deg)
+    heading_rad = math.radians(state.heading_deg)
+
+    # Elytra gravity dive acceleration & climb bleed
+    gravity_accel = 28.0
+    state.speed += -math.sin(pitch_rad) * gravity_accel * dt
+
+    # Click boost
+    if is_boosting:
+        state.speed += bird.boost_accel * dt
+
+    # Drag & bomb/battery mass effect
+    drag_coeff = 0.22 + battery_cap.weight_drag + (bomb_load.mass_sink_penalty * 0.015)
+    state.speed -= (state.speed - bird.base_speed) * drag_coeff * dt
+    state.speed = max(bird.min_speed, min(bird.max_speed, state.speed))
+
+    # Gentle nose-drop stall prevention when climbing too slowly
+    if state.speed < bird.min_speed + 4.0 and state.pitch_deg > 10.0:
+        state.pitch_deg -= 22.0 * dt
+
+    # Forward movement vector in Panda3D coordinates (Y forward, X right, Z up)
+    cos_p = math.cos(pitch_rad)
+    vx = -math.sin(heading_rad) * cos_p * state.speed
+    vy = math.cos(heading_rad) * cos_p * state.speed
+    vz = math.sin(pitch_rad) * state.speed
+
+    # Passive Elytra sink (heavier bomb load sinks slightly faster)
+    glide_sink = 2.1 + bomb_load.mass_sink_penalty * 0.45
+    if is_boosting:
+        glide_sink *= 0.2
+    vz -= glide_sink
+
+    if weather is not None and weather.wind_turbulence > 0.3:
+        vx += math.sin(state.pos[1] * 0.03) * weather.wind_turbulence * 2.2
+
+    state.pos[0] += vx * dt
+    state.pos[1] += vy * dt
+    state.pos[2] += vz * dt
+
+    # Ground collision check
+    if state.pos[2] <= 6.0:
+        state.pos[2] = 6.0
+        state.durability = 0.0
+        state.game_over = True
+        state.game_over_reason = "地表激突 (TERRAIN IMPACT)"
+
+
+def evaluate_strike(
+    target: PlaneTarget,
+    bird: BirdSpec,
+    bomb_load: BombLoadSpec,
+    battery_cap: BatteryCapSpec,
+    impact_speed: float,
+    hit_precision: float = 1.0,
+) -> StrikeResult:
+    """Resolve Crash vs Emergency Landing and compute points from all spec factors."""
+    speed_bonus = max(0.0, (impact_speed - 35.0) * 0.55)
+    precision_bonus = max(0.5, min(1.35, hit_precision)) * 18.0
+    strike_power = (
+        bomb_load.destructive_power
+        + speed_bonus
+        + precision_bonus
+        + target.terrain.crash_bonus
+        + (target.altitude_m - 180.0) * 0.04
+    )
+
+    if strike_power >= target.size.crash_threshold:
+        outcome: OutcomeType = "CRASH"
+        casualty_ratio = min(1.0, 0.78 + 0.04 * bomb_load.bomb_count)
+        outcome_mult = 1.25
+        rating_delta = +4.0
+    else:
+        outcome = "EMERGENCY_LANDING"
+        casualty_ratio = max(0.08, 0.16 + 0.03 * bomb_load.bomb_count)
+        outcome_mult = 0.35
+        rating_delta = -18.0  # Emergency landing lowers evaluation
+
+    casualties = max(1, int(round(target.passengers * casualty_ratio)))
+    alt_mult = altitude_multiplier(target.altitude_m)
+    terrain_mult = target.terrain.score_multiplier
+    weather_mult = target.weather.score_multiplier
+    size_mult = target.size.score_multiplier
+
+    base_points = casualties * 10
+    total_points = int(
+        round(
+            base_points
+            * alt_mult
+            * terrain_mult
+            * weather_mult
+            * size_mult
+            * outcome_mult
+            * battery_cap.score_bonus
+        )
+    )
+
+    return StrikeResult(
+        outcome=outcome,
+        casualties=casualties,
+        total_passengers=target.passengers,
+        altitude_m=target.altitude_m,
+        alt_multiplier=alt_mult,
+        terrain_name=target.terrain.name_jp,
+        terrain_multiplier=terrain_mult,
+        weather_name=target.weather.name_jp,
+        weather_multiplier=weather_mult,
+        plane_name=target.size.name_jp,
+        size_multiplier=size_mult,
+        outcome_multiplier=outcome_mult,
+        battery_bonus=battery_cap.score_bonus,
+        total_points=total_points,
+        rating_delta=rating_delta,
+        rating_grade=rating_grade_from_score(100.0 + rating_delta),
+    )
+
+
+def apply_wake_turbulence(
+    state: FlightState,
+    bird: BirdSpec,
+    target: PlaneTarget,
+    lateral_distance: float,
+    rng: random.Random | None = None,
+) -> tuple[float, float]:
+    """Apply wake turbulence damage & shake when skipping a plane.
+
+    Returns (damage_dealt, shake_intensity).
+    """
+    r = rng or random.Random()
+    proximity = max(0.25, 1.35 - (lateral_distance / 90.0))
+    weather_factor = 1.0 + target.weather.wind_turbulence * 0.35
+    raw_damage = 22.0 * target.size.turbulence_strength * proximity * weather_factor
+    # Higher durability birds absorb turbulence better, with slight randomness
+    variance = r.uniform(0.85, 1.20)
+    damage = round(raw_damage * variance, 1)
+
+    state.durability = max(0.0, state.durability - damage)
+    shake = min(2.5, 0.9 * target.size.turbulence_strength * proximity)
+    state.turbulence_shake = max(state.turbulence_shake, shake)
+
+    # Physical jolt to pitch and roll
+    state.pitch_deg = max(-65.0, min(65.0, state.pitch_deg + r.uniform(-16.0, 14.0) * proximity))
+    state.roll_deg = max(-55.0, min(55.0, state.roll_deg + r.uniform(-32.0, 32.0) * proximity))
+
+    if state.durability <= 0.0:
+        state.durability = 0.0
+        state.game_over = True
+        state.game_over_reason = "後方乱気流により機体大破 (WAKE TURBULENCE DESTRUCTION)"
+
+    return damage, shake

@@ -1,0 +1,13 @@
+[project]
+name = "bird-striker"
+version = "0.1.0"
+description = "バードストライカー - Panda3D Mouse-Only VR Goggle Flight Game"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "panda3d>=1.10.16",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0",
+]
