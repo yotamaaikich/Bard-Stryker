@@ -21,8 +21,10 @@ from game_logic import (
     BirdSpec,
     BombLoadSpec,
     FlightState,
+    HitPartSpec,
     PlaneTarget,
     compute_energy_drain_rate,
+    rating_description,
     rating_grade_from_score,
 )
 from scene_builders import build_goggle_vignette_texture
@@ -87,7 +89,7 @@ class GoggleHUD:
         self.top_text = OnscreenText(
             text="",
             pos=(0, 0.89),
-            scale=0.044,
+            scale=0.037,
             fg=(0.75, 0.96, 1.0, 0.95),
             shadow=(0, 0, 0, 0.85),
             align=TextNode.ACenter,
@@ -178,6 +180,19 @@ class GoggleHUD:
             pos=(0, 0.42),
             scale=0.048,
             fg=(1.0, 0.35, 0.25, 1.0),
+            shadow=(0, 0, 0, 0.95),
+            align=TextNode.ACenter,
+            font=font,
+            parent=self.root2d,
+            mayChange=True,
+        )
+
+        # Aimed hit-part lock readout below center reticle
+        self.aim_part_text = OnscreenText(
+            text="",
+            pos=(0, -0.14),
+            scale=0.038,
+            fg=(0.35, 1.0, 0.65, 0.95),
             shadow=(0, 0, 0, 0.95),
             align=TextNode.ACenter,
             font=font,
@@ -282,6 +297,7 @@ class GoggleHUD:
         target_np: NodePath,
         mouse_norm: tuple[float, float],
         alert_msg: str = "",
+        aimed_part: HitPartSpec | None = None,
     ):
         # Horizon attitude
         self.horizon_np.set_r(-state.roll_deg)
@@ -292,9 +308,11 @@ class GoggleHUD:
         self.cursor_dot.set_pos(mouse_norm[0] * aspect * 0.65, 0, mouse_norm[1] * 0.65)
 
         # Top telemetry
-        grade = rating_grade_from_score(state.rating_score)
+        desc = rating_description(state.rating_score)
+        rec_tag = " ★新記録!" if state.new_record else ""
         self.top_text.setText(
-            f"SCORE: {state.score:,} pt   |   評価: {grade} ({state.rating_score:.0f})   |   "
+            f"HIGH SCORE: {state.high_score:,} pt{rec_tag}   |   今回最高: {state.run_best_score:,} pt\n"
+            f"評価: {desc} [{state.rating_score:.0f}/100]   |   "
             f"墜落: {state.crashes}  不時着: {state.emergency_landings}  スルー: {state.skipped_planes}"
         )
 
@@ -304,12 +322,19 @@ class GoggleHUD:
         dz = target.pos[2] - state.pos[2]
         dist = (dx * dx + dy * dy + dz * dz) ** 0.5
         self.target_info_text.setText(
-            f"TARGET #{target.wave_index}\n"
+            f"TARGET #{target.wave_index} [正面接近]\n"
             f"{target.size.name_jp} ({target.passengers}名)\n"
             f"高度: {target.altitude_m:.0f}m  距離: {dist:.0f}m\n"
             f"地形: {target.terrain.name_jp} (x{target.terrain.score_multiplier:.2f})\n"
             f"天候: {target.weather.name_jp} (x{target.weather.score_multiplier:.2f})"
         )
+
+        if aimed_part is not None:
+            self.aim_part_text.setText(
+                f"照準部位: {aimed_part.name_jp} (威力+{aimed_part.crash_bonus:.0f} / x{aimed_part.score_multiplier:.2f})"
+            )
+        else:
+            self.aim_part_text.setText("")
 
         # Project target 3D point to 2D goggle bracket
         p_cam = self.base.cam.get_relative_point(self.base.render, target_np.get_pos())

@@ -11,6 +11,94 @@ from typing import Literal
 OutcomeType = Literal["CRASH", "EMERGENCY_LANDING"]
 WeatherId = Literal["CLEAR", "RAIN_FOG", "STORM"]
 TerrainId = Literal["PLAINS", "OCEAN", "MOUNTAIN", "CITY"]
+HitPartId = Literal[
+    "WINDSHIELD",
+    "LEFT_ENGINE",
+    "RIGHT_ENGINE",
+    "LEFT_WING",
+    "RIGHT_WING",
+    "TAIL",
+    "FUSELAGE",
+]
+
+
+@dataclass(frozen=True)
+class HitPartSpec:
+    id: HitPartId
+    name_jp: str
+    crash_bonus: float
+    score_multiplier: float
+    rating_bonus: float
+    # Normalized local AABB ((min_x, max_x), (min_y, max_y), (min_z, max_z)) at scale=1.0
+    bounds: tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
+    center: tuple[float, float, float]
+
+
+HIT_PART_SPECS: dict[HitPartId, HitPartSpec] = {
+    "WINDSHIELD": HitPartSpec(
+        id="WINDSHIELD",
+        name_jp="フロントガラス",
+        crash_bonus=46.0,
+        score_multiplier=1.55,
+        rating_bonus=12.0,
+        bounds=((-1.9, 1.9), (9.0, 13.8), (-1.1, 2.7)),
+        center=(0.0, 11.4, 0.9),
+    ),
+    "LEFT_ENGINE": HitPartSpec(
+        id="LEFT_ENGINE",
+        name_jp="左エンジン",
+        crash_bonus=28.0,
+        score_multiplier=1.30,
+        rating_bonus=5.0,
+        bounds=((-10.8, -3.5), (-3.0, 3.4), (-3.2, 0.6)),
+        center=(-6.0, 0.2, -1.3),
+    ),
+    "RIGHT_ENGINE": HitPartSpec(
+        id="RIGHT_ENGINE",
+        name_jp="右エンジン",
+        crash_bonus=28.0,
+        score_multiplier=1.30,
+        rating_bonus=5.0,
+        bounds=((3.5, 10.8), (-3.0, 3.4), (-3.2, 0.6)),
+        center=(6.0, 0.2, -1.3),
+    ),
+    "TAIL": HitPartSpec(
+        id="TAIL",
+        name_jp="尾翼",
+        crash_bonus=36.0,
+        score_multiplier=1.40,
+        rating_bonus=8.0,
+        bounds=((-5.0, 5.0), (-14.0, -8.6), (-0.6, 6.6)),
+        center=(0.0, -11.4, 2.5),
+    ),
+    "LEFT_WING": HitPartSpec(
+        id="LEFT_WING",
+        name_jp="左翼",
+        crash_bonus=16.0,
+        score_multiplier=1.15,
+        rating_bonus=2.0,
+        bounds=((-15.0, -2.1), (-4.5, 2.6), (-1.3, 1.6)),
+        center=(-8.2, -0.8, 0.0),
+    ),
+    "RIGHT_WING": HitPartSpec(
+        id="RIGHT_WING",
+        name_jp="右翼",
+        crash_bonus=16.0,
+        score_multiplier=1.15,
+        rating_bonus=2.0,
+        bounds=((2.1, 15.0), (-4.5, 2.6), (-1.3, 1.6)),
+        center=(8.2, -0.8, 0.0),
+    ),
+    "FUSELAGE": HitPartSpec(
+        id="FUSELAGE",
+        name_jp="胴体",
+        crash_bonus=4.0,
+        score_multiplier=1.00,
+        rating_bonus=0.0,
+        bounds=((-2.4, 2.4), (-8.4, 8.6), (-2.6, 2.6)),
+        center=(0.0, 0.0, 0.0),
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -165,23 +253,23 @@ BOMB_LOAD_SPECS: list[BombLoadSpec] = [
 BATTERY_CAP_SPECS: list[BatteryCapSpec] = [
     BatteryCapSpec(
         id="compact",
-        name_jp="軽量上限 (100 Wh / +20%スコア)",
-        capacity=100.0,
+        name_jp="軽量上限 (80 Wh / +25%スコア)",
+        capacity=80.0,
         weight_drag=0.0,
-        score_bonus=1.20,
+        score_bonus=1.25,
     ),
     BatteryCapSpec(
         id="standard",
-        name_jp="標準上限 (160 Wh / +0%)",
-        capacity=160.0,
+        name_jp="標準上限 (130 Wh / +0%)",
+        capacity=130.0,
         weight_drag=0.04,
         score_bonus=1.00,
     ),
     BatteryCapSpec(
         id="extended",
-        name_jp="拡張上限 (240 Wh / 重負荷)",
-        capacity=240.0,
-        weight_drag=0.10,
+        name_jp="拡張上限 (190 Wh / 重負荷)",
+        capacity=190.0,
+        weight_drag=0.11,
         score_bonus=0.90,
     ),
 ]
@@ -254,10 +342,10 @@ PLANE_SIZE_SPECS: list[PlaneSizeSpec] = [
         scale=0.85,
         min_passengers=65,
         max_passengers=110,
-        crash_threshold=62.0,
-        turbulence_strength=0.75,
+        crash_threshold=78.0,
+        turbulence_strength=0.85,
         score_multiplier=0.90,
-        speed=22.0,
+        speed=24.0,
     ),
     PlaneSizeSpec(
         id="narrow",
@@ -265,10 +353,10 @@ PLANE_SIZE_SPECS: list[PlaneSizeSpec] = [
         scale=1.15,
         min_passengers=150,
         max_passengers=220,
-        crash_threshold=84.0,
-        turbulence_strength=1.05,
+        crash_threshold=105.0,
+        turbulence_strength=1.15,
         score_multiplier=1.15,
-        speed=25.0,
+        speed=27.0,
     ),
     PlaneSizeSpec(
         id="wide",
@@ -276,10 +364,10 @@ PLANE_SIZE_SPECS: list[PlaneSizeSpec] = [
         scale=1.50,
         min_passengers=280,
         max_passengers=390,
-        crash_threshold=110.0,
-        turbulence_strength=1.40,
+        crash_threshold=135.0,
+        turbulence_strength=1.55,
         score_multiplier=1.40,
-        speed=28.0,
+        speed=30.0,
     ),
     PlaneSizeSpec(
         id="jumbo",
@@ -287,10 +375,10 @@ PLANE_SIZE_SPECS: list[PlaneSizeSpec] = [
         scale=1.90,
         min_passengers=420,
         max_passengers=560,
-        crash_threshold=138.0,
-        turbulence_strength=1.80,
+        crash_threshold=168.0,
+        turbulence_strength=1.95,
         score_multiplier=1.75,
-        speed=30.0,
+        speed=33.0,
     ),
 ]
 
@@ -313,6 +401,9 @@ class PlaneTarget:
 @dataclass
 class StrikeResult:
     outcome: OutcomeType
+    hit_part_id: HitPartId
+    hit_part_name: str
+    part_multiplier: float
     casualties: int
     total_passengers: int
     altitude_m: float
@@ -327,6 +418,7 @@ class StrikeResult:
     battery_bonus: float
     total_points: int
     rating_delta: float
+    rating_reason: str
     rating_grade: str
 
 
@@ -337,12 +429,15 @@ class FlightState:
     pitch_deg: float = -4.0
     roll_deg: float = 0.0
     speed: float = 52.0
-    battery: float = 160.0
-    max_battery: float = 160.0
+    battery: float = 130.0
+    max_battery: float = 130.0
     durability: float = 100.0
     max_durability: float = 100.0
-    score: int = 0
-    rating_score: float = 100.0
+    last_strike_score: int = 0
+    run_best_score: int = 0
+    high_score: int = 0
+    new_record: bool = False
+    rating_score: float = 65.0
     strikes: int = 0
     crashes: int = 0
     emergency_landings: int = 0
@@ -360,9 +455,9 @@ def compute_energy_drain_rate(
     is_boosting: bool,
 ) -> float:
     """Return battery drain per second (Wh/s)."""
-    base_drain = 2.6 * bird.energy_efficiency * bomb_load.energy_multiplier
+    base_drain = 3.4 * bird.energy_efficiency * bomb_load.energy_multiplier
     if is_boosting:
-        boost_drain = 11.5 * bird.energy_efficiency * bomb_load.energy_multiplier
+        boost_drain = 14.5 * bird.energy_efficiency * bomb_load.energy_multiplier
         return base_drain + boost_drain
     return base_drain
 
@@ -379,15 +474,27 @@ def altitude_multiplier(altitude_m: float) -> float:
 
 
 def rating_grade_from_score(rating_score: float) -> str:
-    if rating_score >= 95.0:
+    if rating_score >= 92.0:
         return "S"
-    if rating_score >= 80.0:
+    if rating_score >= 78.0:
         return "A"
-    if rating_score >= 62.0:
+    if rating_score >= 60.0:
         return "B"
-    if rating_score >= 42.0:
+    if rating_score >= 40.0:
         return "C"
     return "D"
+
+
+def rating_description(rating_score: float) -> str:
+    grade = rating_grade_from_score(rating_score)
+    labels = {
+        "S": "S (完璧な急所撃墜)",
+        "A": "A (優秀)",
+        "B": "B (標準)",
+        "C": "C (評価低下・要改善)",
+        "D": "D (不時着/回避過多・低評価)",
+    }
+    return labels[grade]
 
 
 def generate_plane_target(
@@ -396,16 +503,16 @@ def generate_plane_target(
     heading_deg: float = 0.0,
     rng: random.Random | None = None,
 ) -> PlaneTarget:
-    """Spawn a passenger plane ahead of the player's current corridor."""
+    """Spawn a passenger plane ahead flying head-on toward the player."""
     r = rng or random.Random()
     size = r.choice(PLANE_SIZE_SPECS)
     weather = r.choice(list(WEATHER_SPECS.values()))
     terrain = r.choice(list(TERRAIN_SPECS.values()))
-    altitude_m = r.uniform(135.0, 360.0)
+    altitude_m = r.uniform(145.0, 350.0)
     passengers = r.randint(size.min_passengers, size.max_passengers)
 
-    distance_ahead = r.uniform(250.0, 340.0)
-    lateral_offset = r.uniform(-70.0, 70.0)
+    distance_ahead = r.uniform(360.0, 460.0)
+    lateral_offset = r.uniform(-55.0, 55.0)
     rad = math.radians(heading_deg)
     fwd_x = -math.sin(rad)
     fwd_y = math.cos(rad)
@@ -416,6 +523,9 @@ def generate_plane_target(
     py = origin_pos[1] + fwd_y * distance_ahead + right_y * lateral_offset
     pz = altitude_m
 
+    # Approach head-on from the front (+180 degrees relative to player)
+    head_on_heading = (heading_deg + 180.0 + r.uniform(-10.0, 10.0)) % 360.0
+
     return PlaneTarget(
         wave_index=wave_index,
         size=size,
@@ -424,9 +534,119 @@ def generate_plane_target(
         altitude_m=altitude_m,
         passengers=passengers,
         pos=[px, py, pz],
-        heading_deg=heading_deg + r.uniform(-16.0, 16.0),
-        hit_radius=12.5 * size.scale,
+        heading_deg=head_on_heading,
+        hit_radius=15.0 * size.scale,
     )
+
+
+def world_to_plane_local(point: list[float] | tuple[float, float, float], target: PlaneTarget) -> tuple[float, float, float]:
+    """Convert a world-space point into the passenger plane's local space (+Y nose, +X right, +Z up)."""
+    dx = point[0] - target.pos[0]
+    dy = point[1] - target.pos[1]
+    dz = point[2] - target.pos[2]
+    rad = math.radians(target.heading_deg)
+    c = math.cos(rad)
+    s = math.sin(rad)
+    lx = dx * c + dy * s
+    ly = -dx * s + dy * c
+    lz = dz
+    return lx, ly, lz
+
+
+def detect_plane_hit_part(
+    point: list[float] | tuple[float, float, float],
+    target: PlaneTarget,
+    pad_radius: float = 2.6,
+) -> HitPartSpec | None:
+    """Return the specific plane part hit at `point`, or None if outside all hitboxes."""
+    lx, ly, lz = world_to_plane_local(point, target)
+    s = target.size.scale
+
+    # Priority order: critical sub-components checked before broader wings/fuselage
+    priority: list[HitPartId] = [
+        "WINDSHIELD",
+        "LEFT_ENGINE",
+        "RIGHT_ENGINE",
+        "TAIL",
+        "LEFT_WING",
+        "RIGHT_WING",
+        "FUSELAGE",
+    ]
+    best_part: HitPartSpec | None = None
+    best_score = float("inf")
+
+    for pid in priority:
+        part = HIT_PART_SPECS[pid]
+        (min_x, max_x), (min_y, max_y), (min_z, max_z) = part.bounds
+        eff_pad = min(pad_radius, 1.15 * s) if pid in ("WINDSHIELD", "LEFT_ENGINE", "RIGHT_ENGINE") else pad_radius
+        if (
+            min_x * s - eff_pad <= lx <= max_x * s + eff_pad
+            and min_y * s - eff_pad <= ly <= max_y * s + eff_pad
+            and min_z * s - eff_pad <= lz <= max_z * s + eff_pad
+        ):
+            cx, cy, cz = part.center[0] * s, part.center[1] * s, part.center[2] * s
+            d2 = (lx - cx) ** 2 + (ly - cy) ** 2 + (lz - cz) ** 2
+            # Prioritize precision critical zones slightly when inside their tight box
+            bias = 0.65 if pid in ("WINDSHIELD", "LEFT_ENGINE", "RIGHT_ENGINE", "TAIL") else 1.0
+            score = d2 * bias
+            if score < best_score:
+                best_score = score
+                best_part = part
+
+    return best_part
+
+
+def check_segment_plane_hit(
+    prev_pos: list[float],
+    curr_pos: list[float],
+    target: PlaneTarget,
+    pad_radius: float = 2.6,
+    samples: int = 6,
+) -> HitPartSpec | None:
+    """Swept collision check along prev_pos -> curr_pos to avoid head-on tunneling."""
+    for i in range(samples + 1):
+        t = i / samples
+        px = prev_pos[0] + (curr_pos[0] - prev_pos[0]) * t
+        py = prev_pos[1] + (curr_pos[1] - prev_pos[1]) * t
+        pz = prev_pos[2] + (curr_pos[2] - prev_pos[2]) * t
+        hit = detect_plane_hit_part((px, py, pz), target, pad_radius=pad_radius)
+        if hit is not None:
+            return hit
+    return None
+
+
+def predict_aimed_part(
+    bird_pos: list[float],
+    heading_deg: float,
+    pitch_deg: float,
+    target: PlaneTarget,
+) -> HitPartSpec | None:
+    """Check which part of the oncoming plane lies closest to the player's forward sight ray."""
+    h_rad = math.radians(heading_deg)
+    p_rad = math.radians(pitch_deg)
+    cos_p = math.cos(p_rad)
+    dx = -math.sin(h_rad) * cos_p
+    dy = math.cos(h_rad) * cos_p
+    dz = math.sin(p_rad)
+
+    rel_x = target.pos[0] - bird_pos[0]
+    rel_y = target.pos[1] - bird_pos[1]
+    rel_z = target.pos[2] - bird_pos[2]
+    proj = rel_x * dx + rel_y * dy + rel_z * dz
+    if proj <= 0.0:
+        return None
+
+    # Test points near the target plane distance along the sightline
+    s = target.size.scale
+    for offset in (-12.0 * s, -6.0 * s, 0.0, 6.0 * s, 12.0 * s):
+        t = max(1.0, proj + offset)
+        px = bird_pos[0] + dx * t
+        py = bird_pos[1] + dy * t
+        pz = bird_pos[2] + dz * t
+        hit = detect_plane_hit_part((px, py, pz), target, pad_radius=2.2 * s)
+        if hit is not None:
+            return hit
+    return None
 
 
 def step_elytra_physics(
@@ -523,28 +743,33 @@ def evaluate_strike(
     battery_cap: BatteryCapSpec,
     impact_speed: float,
     hit_precision: float = 1.0,
+    hit_part: HitPartSpec | None = None,
 ) -> StrikeResult:
-    """Resolve Crash vs Emergency Landing and compute points from all spec factors."""
-    speed_bonus = max(0.0, (impact_speed - 35.0) * 0.55)
-    precision_bonus = max(0.5, min(1.35, hit_precision)) * 18.0
+    """Resolve Crash vs Emergency Landing and compute points from part hit + spec factors."""
+    part = hit_part or HIT_PART_SPECS["FUSELAGE"]
+    speed_bonus = max(0.0, (impact_speed - 55.0) * 0.35)
+    precision_bonus = max(0.5, min(1.30, hit_precision)) * 8.0
     strike_power = (
         bomb_load.destructive_power
+        + part.crash_bonus
         + speed_bonus
         + precision_bonus
         + target.terrain.crash_bonus
-        + (target.altitude_m - 180.0) * 0.04
+        + (target.altitude_m - 200.0) * 0.04
     )
 
     if strike_power >= target.size.crash_threshold:
         outcome: OutcomeType = "CRASH"
-        casualty_ratio = min(1.0, 0.78 + 0.04 * bomb_load.bomb_count)
+        casualty_ratio = min(1.0, 0.72 + 0.04 * bomb_load.bomb_count + (part.score_multiplier - 1.0) * 0.25)
         outcome_mult = 1.25
-        rating_delta = +4.0
+        rating_delta = +8.0 + part.rating_bonus
+        rating_reason = f"墜落撃墜(+8) + 部位[{part.name_jp}](+{part.rating_bonus:.0f})"
     else:
         outcome = "EMERGENCY_LANDING"
-        casualty_ratio = max(0.08, 0.16 + 0.03 * bomb_load.bomb_count)
-        outcome_mult = 0.35
-        rating_delta = -18.0  # Emergency landing lowers evaluation
+        casualty_ratio = max(0.06, 0.12 + 0.025 * bomb_load.bomb_count)
+        outcome_mult = 0.25
+        rating_delta = -26.0  # Emergency landing heavily lowers evaluation
+        rating_reason = f"不時着(-26: 威力不足 {strike_power:.0f} < 必要 {target.size.crash_threshold:.0f})"
 
     casualties = max(1, int(round(target.passengers * casualty_ratio)))
     alt_mult = altitude_multiplier(target.altitude_m)
@@ -560,6 +785,7 @@ def evaluate_strike(
             * terrain_mult
             * weather_mult
             * size_mult
+            * part.score_multiplier
             * outcome_mult
             * battery_cap.score_bonus
         )
@@ -567,6 +793,9 @@ def evaluate_strike(
 
     return StrikeResult(
         outcome=outcome,
+        hit_part_id=part.id,
+        hit_part_name=part.name_jp,
+        part_multiplier=part.score_multiplier,
         casualties=casualties,
         total_passengers=target.passengers,
         altitude_m=target.altitude_m,
@@ -581,7 +810,8 @@ def evaluate_strike(
         battery_bonus=battery_cap.score_bonus,
         total_points=total_points,
         rating_delta=rating_delta,
-        rating_grade=rating_grade_from_score(100.0 + rating_delta),
+        rating_reason=rating_reason,
+        rating_grade=rating_grade_from_score(65.0 + rating_delta),
     )
 
 
@@ -592,25 +822,21 @@ def apply_wake_turbulence(
     lateral_distance: float,
     rng: random.Random | None = None,
 ) -> tuple[float, float]:
-    """Apply wake turbulence damage & shake when skipping a plane.
-
-    Returns (damage_dealt, shake_intensity).
-    """
+    """Apply wake turbulence damage, shake, and slight evaluation penalty when skipping a plane."""
     r = rng or random.Random()
-    proximity = max(0.25, 1.35 - (lateral_distance / 90.0))
-    weather_factor = 1.0 + target.weather.wind_turbulence * 0.35
-    raw_damage = 22.0 * target.size.turbulence_strength * proximity * weather_factor
-    # Higher durability birds absorb turbulence better, with slight randomness
-    variance = r.uniform(0.85, 1.20)
+    proximity = max(0.35, 1.45 - (lateral_distance / 80.0))
+    weather_factor = 1.0 + target.weather.wind_turbulence * 0.40
+    raw_damage = 28.0 * target.size.turbulence_strength * proximity * weather_factor
+    variance = r.uniform(0.90, 1.25)
     damage = round(raw_damage * variance, 1)
 
     state.durability = max(0.0, state.durability - damage)
-    shake = min(2.5, 0.9 * target.size.turbulence_strength * proximity)
+    state.rating_score = max(0.0, state.rating_score - 6.0)
+    shake = min(2.6, 1.0 * target.size.turbulence_strength * proximity)
     state.turbulence_shake = max(state.turbulence_shake, shake)
 
-    # Physical jolt to pitch and roll
-    state.pitch_deg = max(-65.0, min(65.0, state.pitch_deg + r.uniform(-16.0, 14.0) * proximity))
-    state.roll_deg = max(-55.0, min(55.0, state.roll_deg + r.uniform(-32.0, 32.0) * proximity))
+    state.pitch_deg = max(-65.0, min(65.0, state.pitch_deg + r.uniform(-18.0, 16.0) * proximity))
+    state.roll_deg = max(-55.0, min(55.0, state.roll_deg + r.uniform(-36.0, 36.0) * proximity))
 
     if state.durability <= 0.0:
         state.durability = 0.0

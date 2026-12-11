@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import math
+import os
 import random
 import sys
 
@@ -25,16 +27,21 @@ from game_logic import (
     BATTERY_CAP_SPECS,
     BIRD_SPECS,
     BOMB_LOAD_SPECS,
+    HIT_PART_SPECS,
     BatteryCapSpec,
     BirdSpec,
     BombLoadSpec,
     FlightState,
+    HitPartSpec,
     PlaneTarget,
     StrikeResult,
     apply_wake_turbulence,
+    check_segment_plane_hit,
     compute_energy_drain_rate,
     evaluate_strike,
     generate_plane_target,
+    predict_aimed_part,
+    rating_description,
     rating_grade_from_score,
     step_elytra_physics,
 )
@@ -51,7 +58,7 @@ from scene_builders import (
 class BirdStrikerApp(ShowBase):
     """Main Panda3D application for Bird Striker."""
 
-    def __init__(self, window_type: str | None = None):
+    def __init__(self, window_type: str | None = None, highscore_path: str | None = None):
         super().__init__(windowType=window_type)
         self.disableMouse()
 
@@ -63,6 +70,10 @@ class BirdStrikerApp(ShowBase):
 
         self.font = load_jp_font(self.loader)
         self.rng = random.Random()
+        self.highscore_path = highscore_path or os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "highscore.json"
+        )
+        self.high_score = self._load_high_score()
 
         # Player hangar selections
         self.bird_idx = 0
@@ -102,6 +113,21 @@ class BirdStrikerApp(ShowBase):
         self.enter_hangar()
 
         self.taskMgr.add(self._update_task, "bird_striker_update")
+
+    def _load_high_score(self) -> int:
+        try:
+            with open(self.highscore_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return max(0, int(data.get("high_score", 0)))
+        except (OSError, ValueError, TypeError):
+            return 0
+
+    def _save_high_score(self) -> None:
+        try:
+            with open(self.highscore_path, "w", encoding="utf-8") as f:
+                json.dump({"high_score": self.high_score}, f, indent=2)
+        except OSError:
+            pass
 
     @property
     def selected_bird(self) -> BirdSpec:
@@ -339,18 +365,16 @@ class BirdStrikerApp(ShowBase):
         est_glide_sec = bat.capacity / drain_glide
 
         self.summary_text.setText(
-            f"【出撃構成プレビュー】\n"
-            f"機体: {b.name_jp}\n"
-            f"  {b.description}\n"
+            f"【出撃構成プレビュー】   歴代ハイスコア: {self.high_score:,} pt\n"
+            f"機体: {b.name_jp}  ({b.description})\n"
             f"爆弾搭載: {bm.name_jp}  (破壊力: {bm.destructive_power:.0f})\n"
             f"バッテリー上限: {bat.capacity:.0f} Wh  (スコア倍率: x{bat.score_bonus:.2f})\n"
             f"通常消費: -{drain_glide:.1f} Wh/s  |  ブースト時: -{drain_boost:.1f} Wh/s\n"
             f"推定最大滑空時間: 約 {est_glide_sec:.1f} 秒\n"
             f"\n"
             f"【操作方法 (マウスのみ)】\n"
-            f"・マウス移動: エリトラ風の滑空・旋回\n"
-            f"・左クリック長押し: 電力消費ブースト\n"
-            f"・右クリック / 通過: 飛行機をスルー (後方乱気流に注意)"
+            f"・マウス移動: 操舵  |  左クリック長押し: ブースト  |  右クリック: スルー\n"
+            f"・正面から来る旅客機の急所(フロントガラス/尾翼/エンジン)を狙え！"
         )
 
         # Rebuild 3D preview model
@@ -407,6 +431,7 @@ class BirdStrikerApp(ShowBase):
             max_battery=bat.capacity,
             durability=bird.max_durability,
             max_durability=bird.max_durability,
+            high_score=self.high_score,
         )
 
         if self.cockpit_np is not None:
@@ -418,7 +443,7 @@ class BirdStrikerApp(ShowBase):
         self.hud.set_visible(True)
         self._spawn_next_target()
         self.mode = "FLIGHT"
-        self._set_alert("VRゴーグル接続完了 - 旅客機を捕捉せよ！", 2.2)
+        self._set_alert("VRゴーグル接続完了 - 正面から接近する旅客機を捕捉せよ！", 2.4)
 
     def _spawn_next_target(self):
         self.wave_index += 1
@@ -509,21 +534,34 @@ class BirdStrikerApp(ShowBase):
         )
         self._spawn_next_target()
 
-    def _trigger_strike(self, hit_precision: float):
+    def _trigger_strike(self, hit_precision: float, hit_part: HitPartSpec | None = None):
         if self.target is None:
             return
         self.is_boosting = False
+        chosen_part = hit_part or HIT_PART_SPECS["FUSELAGE"]
+        closing_speed = self.state.speed + self.target.size.speed * 0.65
+        prev_rating = self.state.rating_score
         result = evaluate_strike(
             target=self.target,
             bird=self.selected_bird,
             bomb_load=self.selected_bomb,
             battery_cap=self.selected_battery,
-            impact_speed=self.state.speed,
+            impact_speed=closing_speed,
             hit_precision=hit_precision,
+            hit_part=chosen_part,
         )
 
         self.state.strikes += 1
-        self.state.score += result.total_points
+        self.state.last_strike_score = result.total_points
+        is_new_record = result.total_points > self.high_score
+        if result.total_points > self.state.run_best_score:
+            self.state.run_best_score = result.total_points
+        if is_new_record:
+            self.high_score = result.total_points
+            self.state.high_score = result.total_points
+            self.state.new_record = True
+            self._save_high_score()
+
         self.state.total_casualties += result.casualties
         self.state.rating_score = max(0.0, min(100.0, self.state.rating_score + result.rating_delta))
         if result.outcome == "CRASH":
@@ -532,48 +570,64 @@ class BirdStrikerApp(ShowBase):
             self.state.emergency_landings += 1
 
         self.mode = "STRIKE_RESULT"
-        self._show_strike_result_ui(result)
+        self.hud.set_visible(False)
+        self._show_strike_result_ui(result, prev_rating=prev_rating, is_new_record=is_new_record)
 
-    def _show_strike_result_ui(self, result: StrikeResult):
+    def _show_strike_result_ui(self, result: StrikeResult, prev_rating: float, is_new_record: bool):
         self.result_ui.node().removeAllChildren()
 
         is_crash = result.outcome == "CRASH"
-        title = "撃墜成功：旅客機 墜落 (CRASH)" if is_crash else "不時着 (EMERGENCY LANDING) - 評価低下"
+        title = "撃墜成功：旅客機 墜落 (CRASH)" if is_crash else "不時着 (EMERGENCY LANDING) - 評価大幅低下"
         title_col = (1.0, 0.36, 0.22, 1.0) if is_crash else (1.0, 0.78, 0.24, 1.0)
 
         DirectFrame(
-            frameColor=(0.04, 0.06, 0.10, 0.88),
-            frameSize=(-0.86, 0.86, -0.66, 0.66),
+            frameColor=(0.04, 0.06, 0.10, 0.90),
+            frameSize=(-0.92, 0.92, -0.72, 0.72),
             parent=self.result_ui,
         )
 
         OnscreenText(
             text=title,
-            pos=(0, 0.52),
-            scale=0.056,
+            pos=(0, 0.58),
+            scale=0.052,
             fg=title_col,
             align=TextNode.ACenter,
             font=self.font,
             parent=self.result_ui,
         )
 
-        grade = rating_grade_from_score(self.state.rating_score)
+        if is_new_record:
+            OnscreenText(
+                text="★ NEW RECORD! 歴代ハイスコア更新！ ★",
+                pos=(0, 0.49),
+                scale=0.044,
+                fg=(1.0, 0.90, 0.25, 1.0),
+                align=TextNode.ACenter,
+                font=self.font,
+                parent=self.result_ui,
+            )
+
+        prev_grade = rating_grade_from_score(prev_rating)
+        new_desc = rating_description(self.state.rating_score)
+        sign = "+" if result.rating_delta >= 0 else ""
         body = (
-            f"旅客機サイズ: {result.plane_name} (乗客 {result.total_passengers}名 / x{result.size_multiplier:.2f})\n"
-            f"死者数: {result.casualties} 名  (基礎点 {result.casualties * 10:,} pt)\n"
-            f"高度: {result.altitude_m:.0f} m  (x{result.alt_multiplier:.2f})\n"
-            f"地形: {result.terrain_name}  (x{result.terrain_multiplier:.2f})   |   "
-            f"天候: {result.weather_name}  (x{result.weather_multiplier:.2f})\n"
-            f"結果補正: x{result.outcome_multiplier:.2f}   |   バッテリー枠補正: x{result.battery_bonus:.2f}\n"
+            f"激突部位: 【{result.hit_part_name}】  (部位倍率: x{result.part_multiplier:.2f})\n"
+            f"旅客機: {result.plane_name} (乗客 {result.total_passengers}名 / x{result.size_multiplier:.2f})   |   "
+            f"死者数: {result.casualties} 名\n"
+            f"高度: {result.altitude_m:.0f}m (x{result.alt_multiplier:.2f})  |  "
+            f"地形: {result.terrain_name} (x{result.terrain_multiplier:.2f})  |  "
+            f"天候: {result.weather_name} (x{result.weather_multiplier:.2f})\n"
+            f"結果補正: x{result.outcome_multiplier:.2f}  |  バッテリー枠補正: x{result.battery_bonus:.2f}\n"
             f"\n"
-            f"獲得ポイント: +{result.total_points:,} pt   (累計: {self.state.score:,} pt)\n"
-            f"総合評価: {grade} ({self.state.rating_score:.0f} / 100)   |   "
-            f"残バッテリー: {self.state.battery:.1f} Wh"
+            f"今回記録: {result.total_points:,} pt   |   歴代ハイスコア: {self.high_score:,} pt\n"
+            f"評価: {prev_grade}({prev_rating:.0f}) -> {new_desc} [{self.state.rating_score:.0f}/100] ({sign}{result.rating_delta:.0f})\n"
+            f"判定理由: {result.rating_reason}\n"
+            f"残バッテリー: {self.state.battery:.1f} Wh   |   機体耐久: {self.state.durability:.0f}%"
         )
         OnscreenText(
             text=body,
-            pos=(0, 0.32),
-            scale=0.039,
+            pos=(0, 0.36),
+            scale=0.036,
             fg=(0.90, 0.96, 1.0, 1.0),
             align=TextNode.ACenter,
             font=self.font,
@@ -582,14 +636,14 @@ class BirdStrikerApp(ShowBase):
 
         DirectButton(
             text="次のターゲットへ出撃 (残電力継続)",
-            text_scale=0.045,
+            text_scale=0.044,
             text_font=self.font,
             text_fg=(0.04, 0.08, 0.10, 1.0),
             text_pos=(0, -0.012),
             relief=DGG.FLAT,
             frameColor=(0.28, 0.90, 0.62, 0.96),
-            frameSize=(-0.48, 0.48, -0.075, 0.075),
-            pos=(0, 0, -0.46),
+            frameSize=(-0.48, 0.48, -0.072, 0.072),
+            pos=(0, 0, -0.52),
             command=self._continue_after_strike,
             parent=self.result_ui,
         )
@@ -603,6 +657,7 @@ class BirdStrikerApp(ShowBase):
         self.state.pos[2] = max(175.0, min(320.0, self.state.pos[2] + 30.0))
         self.state.pitch_deg = -4.0
         self._spawn_next_target()
+        self.hud.set_visible(True)
         self.mode = "FLIGHT"
         self._set_alert("次期ターゲット捕捉 - 飛行再開", 1.8)
 
@@ -638,13 +693,15 @@ class BirdStrikerApp(ShowBase):
             parent=self.gameover_ui,
         )
 
-        grade = rating_grade_from_score(self.state.rating_score)
+        desc = rating_description(self.state.rating_score)
+        rec_line = "★ 今回 NEW RECORD 達成！ ★\n" if self.state.new_record else ""
         summary = (
-            f"最終スコア: {self.state.score:,} pt\n"
-            f"最終評価ランク: {grade} ({self.state.rating_score:.0f} / 100)\n"
+            f"{rec_line}"
+            f"歴代ハイスコア (最高記録): {self.high_score:,} pt\n"
+            f"今回の最高単発記録: {self.state.run_best_score:,} pt\n"
+            f"最終評価: {desc} [{self.state.rating_score:.0f} / 100]\n"
+            f"撃墜内訳: 墜落 {self.state.crashes} 機  /  不時着 {self.state.emergency_landings} 機  /  スルー {self.state.skipped_planes} 回\n"
             f"合計死者数: {self.state.total_casualties:,} 名\n"
-            f"撃墜内訳: 墜落 {self.state.crashes} 機  /  不時着 {self.state.emergency_landings} 機\n"
-            f"スルー回数: {self.state.skipped_planes} 回\n"
             f"使用機体: {self.selected_bird.name_jp}  ({self.selected_bomb.name_jp})"
         )
         OnscreenText(
@@ -712,6 +769,7 @@ class BirdStrikerApp(ShowBase):
                 self.alert_msg = ""
 
         yaw_rate, pitch_rate, mouse_norm = self._read_mouse_steer()
+        prev_pos = list(self.state.pos)
 
         step_elytra_physics(
             state=self.state,
@@ -729,7 +787,7 @@ class BirdStrikerApp(ShowBase):
             self._enter_game_over()
             return task.cont
 
-        # Advance target airliner slowly along its heading
+        # Advance target airliner along its head-on heading
         t_rad = math.radians(self.target.heading_deg)
         self.target.pos[0] += -math.sin(t_rad) * self.target.size.speed * dt
         self.target.pos[1] += math.cos(t_rad) * self.target.size.speed * dt
@@ -753,26 +811,31 @@ class BirdStrikerApp(ShowBase):
         if self.rain_np is not None:
             self.rain_np.set_pos(0, 0, -((task.time * 18.0) % 4.0))
 
-        # Check strike collision or fly-past skip
+        # Swept part-by-part hit detection (windshield / engines / wings / tail / fuselage)
+        hit_part = check_segment_plane_hit(prev_pos, self.state.pos, self.target, pad_radius=2.8)
+        if hit_part is not None:
+            self._trigger_strike(hit_precision=1.05, hit_part=hit_part)
+            return task.cont
+
+        # Fly-past detection (player passed beyond the oncoming plane)
         rel = Vec3(
             self.target.pos[0] - self.state.pos[0],
             self.target.pos[1] - self.state.pos[1],
             self.target.pos[2] - self.state.pos[2],
         )
-        dist = rel.length()
-        if dist <= self.target.hit_radius + 3.0:
-            precision = max(0.6, 1.3 - (dist / max(1.0, self.target.hit_radius + 3.0)) * 0.5)
-            self._trigger_strike(hit_precision=precision)
-            return task.cont
-
-        # Fly-past detection (player passed well beyond the plane along player's forward dir)
         h_rad = math.radians(self.state.heading_deg)
         fwd = Vec3(-math.sin(h_rad), math.cos(h_rad), 0.0)
         forward_dot = rel.dot(fwd)
-        if forward_dot < -36.0:
+        if forward_dot < -26.0:
             self._skip_current_target(manual_skip=False)
             return task.cont
 
+        aimed_part = predict_aimed_part(
+            self.state.pos,
+            self.state.heading_deg,
+            self.state.pitch_deg,
+            self.target,
+        )
         self.hud.update(
             state=self.state,
             bird=self.selected_bird,
@@ -782,6 +845,7 @@ class BirdStrikerApp(ShowBase):
             target_np=self.target_np,
             mouse_norm=mouse_norm,
             alert_msg=self.alert_msg,
+            aimed_part=aimed_part,
         )
         return task.cont
 

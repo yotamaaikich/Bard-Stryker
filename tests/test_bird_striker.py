@@ -8,14 +8,18 @@ from game_logic import (
     BATTERY_CAP_SPECS,
     BIRD_SPECS,
     BOMB_LOAD_SPECS,
+    HIT_PART_SPECS,
     PLANE_SIZE_SPECS,
     TERRAIN_SPECS,
     WEATHER_SPECS,
     FlightState,
     PlaneTarget,
     apply_wake_turbulence,
+    check_segment_plane_hit,
     compute_energy_drain_rate,
+    detect_plane_hit_part,
     evaluate_strike,
+    generate_plane_target,
     step_elytra_physics,
 )
 
@@ -73,11 +77,20 @@ def test_crash_vs_emergency_landing_and_score_factors():
         heading_deg=0.0,
     )
 
-    res_light = evaluate_strike(jumbo_target, bird, light_bomb, cap, impact_speed=40.0, hit_precision=0.7)
-    res_heavy = evaluate_strike(jumbo_target, bird, heavy_bomb, cap, impact_speed=95.0, hit_precision=1.2)
+    res_light = evaluate_strike(jumbo_target, bird, light_bomb, cap, impact_speed=60.0, hit_precision=0.7)
+    res_heavy = evaluate_strike(
+        jumbo_target,
+        bird,
+        heavy_bomb,
+        cap,
+        impact_speed=105.0,
+        hit_precision=1.2,
+        hit_part=HIT_PART_SPECS["WINDSHIELD"],
+    )
 
     assert res_light.outcome == "EMERGENCY_LANDING"
-    assert res_light.rating_delta < 0
+    assert res_light.rating_delta <= -20.0
+    assert "不時着" in res_light.rating_reason
     assert res_heavy.outcome == "CRASH"
     assert res_heavy.total_points > res_light.total_points
 
@@ -92,8 +105,80 @@ def test_crash_vs_emergency_landing_and_score_factors():
         pos=[0.0, 200.0, 350.0],
         heading_deg=0.0,
     )
-    res_max = evaluate_strike(high_storm_city, bird, heavy_bomb, cap, impact_speed=95.0, hit_precision=1.2)
+    res_max = evaluate_strike(
+        high_storm_city,
+        bird,
+        heavy_bomb,
+        cap,
+        impact_speed=105.0,
+        hit_precision=1.2,
+        hit_part=HIT_PART_SPECS["WINDSHIELD"],
+    )
     assert res_max.total_points > res_heavy.total_points
+
+
+def test_head_on_spawn_and_hit_parts():
+    target = generate_plane_target(
+        wave_index=1,
+        origin_pos=[0.0, 0.0, 220.0],
+        heading_deg=0.0,
+        rng=random.Random(7),
+    )
+    # Plane spawned ahead (+Y) and facing roughly 180 deg (head-on toward -Y)
+    assert target.pos[1] > 300.0
+    assert 165.0 <= target.heading_deg <= 195.0
+
+    # Place a deterministic medium plane facing exact 180 deg at (0, 200, 200)
+    s = PLANE_SIZE_SPECS[1].scale
+    plane = PlaneTarget(
+        wave_index=1,
+        size=PLANE_SIZE_SPECS[1],
+        weather=WEATHER_SPECS["CLEAR"],
+        terrain=TERRAIN_SPECS["PLAINS"],
+        altitude_m=200.0,
+        passengers=180,
+        pos=[0.0, 200.0, 200.0],
+        heading_deg=180.0,
+    )
+
+    # Head-on: plane nose (+Y local) points toward -Y world
+    windshield_hit = detect_plane_hit_part([0.0, 200.0 - 11.4 * s, 200.0 + 0.9 * s], plane)
+    assert windshield_hit is not None and windshield_hit.id == "WINDSHIELD"
+
+    # Left engine (-X local) maps to +X world when plane faces 180 deg
+    left_eng_hit = detect_plane_hit_part([6.0 * s, 200.0, 200.0 - 1.3 * s], plane)
+    assert left_eng_hit is not None and left_eng_hit.id == "LEFT_ENGINE"
+
+    # Right engine (+X local) maps to -X world when plane faces 180 deg
+    right_eng_hit = detect_plane_hit_part([-6.0 * s, 200.0, 200.0 - 1.3 * s], plane)
+    assert right_eng_hit is not None and right_eng_hit.id == "RIGHT_ENGINE"
+
+    # Outer wings
+    left_wing_hit = detect_plane_hit_part([12.5 * s, 200.0 + 1.0 * s, 200.0], plane)
+    assert left_wing_hit is not None and left_wing_hit.id == "LEFT_WING"
+
+    right_wing_hit = detect_plane_hit_part([-12.5 * s, 200.0 + 1.0 * s, 200.0], plane)
+    assert right_wing_hit is not None and right_wing_hit.id == "RIGHT_WING"
+
+    # Tail (-Y local) maps to +Y world when plane faces 180 deg
+    tail_hit = detect_plane_hit_part([0.0, 200.0 + 11.5 * s, 200.0 + 2.5 * s], plane)
+    assert tail_hit is not None and tail_hit.id == "TAIL"
+
+    # Swept collision catches fast head-on pass through windshield
+    swept = check_segment_plane_hit(
+        [0.0, 200.0 - 20.0 * s, 200.0 + 0.9 * s],
+        [0.0, 200.0 - 5.0 * s, 200.0 + 0.9 * s],
+        plane,
+    )
+    assert swept is not None and swept.id == "WINDSHIELD"
+
+    # Windshield strike yields more points than fuselage strike
+    bird = BIRD_SPECS[0]
+    bomb = BOMB_LOAD_SPECS[1]
+    cap = BATTERY_CAP_SPECS[1]
+    res_ws = evaluate_strike(plane, bird, bomb, cap, impact_speed=75.0, hit_part=HIT_PART_SPECS["WINDSHIELD"])
+    res_fus = evaluate_strike(plane, bird, bomb, cap, impact_speed=75.0, hit_part=HIT_PART_SPECS["FUSELAGE"])
+    assert res_ws.total_points > res_fus.total_points
 
 
 def test_wake_turbulence_can_destroy_bird():
@@ -116,12 +201,14 @@ def test_wake_turbulence_can_destroy_bird():
     assert state.game_over is True
 
 
-def test_panda3d_offscreen_smoke():
+def test_panda3d_offscreen_smoke(tmp_path):
     from main import BirdStrikerApp
 
-    app = BirdStrikerApp(window_type="offscreen")
+    hs_file = tmp_path / "highscore.json"
+    app = BirdStrikerApp(window_type="offscreen", highscore_path=str(hs_file))
     try:
         assert app.mode == "HANGAR"
+        assert app.high_score == 0
         app._select_bird(1)
         app._select_bomb(2)
         app._select_battery(0)
@@ -139,8 +226,11 @@ def test_panda3d_offscreen_smoke():
         assert app.state.skipped_planes == 1 or app.mode == "GAME_OVER"
 
         if app.mode == "FLIGHT":
-            app._trigger_strike(hit_precision=1.1)
+            app._trigger_strike(hit_precision=1.1, hit_part=HIT_PART_SPECS["WINDSHIELD"])
             assert app.mode == "STRIKE_RESULT"
+            assert app.high_score == app.state.last_strike_score
+            assert app.state.new_record is True
+            assert hs_file.exists()
             app._continue_after_strike()
             assert app.mode == "FLIGHT"
 

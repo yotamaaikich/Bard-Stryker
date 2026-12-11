@@ -161,28 +161,43 @@ def build_passenger_plane(size: PlaneSizeSpec) -> NodePath:
     livery.set_pos(0, -0.5 * s, 0.3 * s)
     livery.reparent_to(root)
 
-    # Cockpit windshield
-    cockpit = make_box("cockpit", 2.7 * s, 2.2 * s, 1.1 * s, (0.12, 0.16, 0.24, 1.0))
-    cockpit.set_pos(0, 11.4 * s, 0.9 * s)
+    # Nose radome & cockpit windshield (visible head-on!)
+    nose = make_box("nose", 2.4 * s, 2.8 * s, 2.4 * s, white)
+    nose.set_pos(0, 13.4 * s, -0.2 * s)
+    nose.reparent_to(root)
+
+    cockpit = make_box("cockpit", 2.9 * s, 2.6 * s, 1.3 * s, (0.14, 0.58, 0.85, 1.0))
+    cockpit.set_pos(0, 11.4 * s, 1.05 * s)
     cockpit.reparent_to(root)
 
-    # Main swept wings
+    # Main swept wings + wingtip lights
     for side in (-1, 1):
         wing = make_box(f"main_wing_{side}", 13.5 * s, 5.2 * s, 0.55 * s, wing_col)
         wing.set_pos(side * 7.8 * s, -0.8 * s, -0.4 * s)
         wing.set_hpr(side * -20, 0, side * 4)
         wing.reparent_to(root)
 
-        # Inboard engine
-        eng1 = make_box(f"eng_in_{side}", 1.5 * s, 3.6 * s, 1.5 * s, engine_col)
+        tip_col = (0.95, 0.22, 0.22, 1.0) if side == -1 else (0.22, 0.95, 0.35, 1.0)
+        tip_light = make_box(f"tip_light_{side}", 0.9 * s, 1.1 * s, 0.65 * s, tip_col)
+        tip_light.set_pos(side * 14.3 * s, -3.1 * s, -0.1 * s)
+        tip_light.reparent_to(root)
+
+        # Inboard engine + front turbine intake highlight
+        eng1 = make_box(f"eng_in_{side}", 1.7 * s, 3.8 * s, 1.7 * s, engine_col)
         eng1.set_pos(side * 5.2 * s, 0.6 * s, -1.4 * s)
         eng1.reparent_to(root)
+        intake1 = make_box(f"intake_in_{side}", 1.35 * s, 0.4 * s, 1.35 * s, (0.95, 0.45, 0.16, 1.0))
+        intake1.set_pos(side * 5.2 * s, 2.55 * s, -1.4 * s)
+        intake1.reparent_to(root)
 
         # Outboard engine for wide/jumbo
         if size.id in ("wide", "jumbo"):
-            eng2 = make_box(f"eng_out_{side}", 1.3 * s, 3.2 * s, 1.3 * s, engine_col)
+            eng2 = make_box(f"eng_out_{side}", 1.45 * s, 3.4 * s, 1.45 * s, engine_col)
             eng2.set_pos(side * 9.5 * s, -1.2 * s, -1.1 * s)
             eng2.reparent_to(root)
+            intake2 = make_box(f"intake_out_{side}", 1.1 * s, 0.35 * s, 1.1 * s, (0.95, 0.45, 0.16, 1.0))
+            intake2.set_pos(side * 9.5 * s, 0.55 * s, -1.1 * s)
+            intake2.reparent_to(root)
 
     # Horizontal & vertical tail stabilizers
     h_tail = make_box("h_tail", 9.0 * s, 3.0 * s, 0.4 * s, wing_col)
