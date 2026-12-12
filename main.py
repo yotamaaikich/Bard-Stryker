@@ -45,7 +45,14 @@ from game_logic import (
     rating_grade_from_score,
     step_elytra_physics,
 )
-from hud_overlay import AircraftAnalysisWidget, GoggleHUD, load_jp_font
+from hud_overlay import (
+    AircraftAnalysisWidget,
+    GoggleHUD,
+    load_jp_font,
+    make_arcade_outer_frame,
+    make_cyan_bar_strip,
+    make_ui_panel,
+)
 from scene_builders import (
     apply_weather_atmosphere,
     build_cloud_layer,
@@ -198,7 +205,9 @@ class BirdStrikerApp(ShowBase):
         self.accept("mouse3", self._on_right_down)
 
     def _on_left_down(self):
-        if self.mode == "FLIGHT":
+        if self.mode == "HANGAR" and self.hangar_step == 0:
+            self._next_hangar_step()
+        elif self.mode == "FLIGHT":
             self.is_boosting = True
         elif self.mode == "IMPACT_SEQUENCE":
             self._finish_impact_sequence()
@@ -211,99 +220,146 @@ class BirdStrikerApp(ShowBase):
             self._skip_current_target(manual_skip=True)
 
     # ------------------------------------------------------------------
-    # Hangar / Step-by-Step Setup Wizard UI (Mouse-only)
+    # Hangar / Start Title & Step-by-Step Setup UI (Mouse-only)
     # ------------------------------------------------------------------
     def _build_hangar_ui(self):
-        # Step bar + focused left-side panel so the 3D Control Room stays wide open on the right
-        DirectFrame(
-            frameColor=(0.04, 0.07, 0.12, 0.80),
-            frameSize=(-1.38, -0.18, -0.90, 0.70),
-            parent=self.hangar_ui,
-        )
-
-        OnscreenText(
-            text="バードストライカー",
-            pos=(0, 0.83),
-            scale=0.068,
-            fg=(0.45, 0.92, 1.0, 1.0),
-            align=TextNode.ACenter,
-            font=self.font,
-            parent=self.hangar_ui,
+        # Create left setup card backdrop FIRST so step_frames[1..4] render cleanly ON TOP of it!
+        self.setup_chrome = self.hangar_ui.attach_new_node("setup_chrome")
+        make_ui_panel(
+            self.setup_chrome,
+            left=-1.60,
+            right=-0.52,
+            bottom=-0.88,
+            top=0.82,
+            fill_rgba=(0.03, 0.07, 0.13, 0.78),
+            border_rgba=(0.24, 0.78, 0.98, 0.85),
+            accent_rgba=(0.30, 0.92, 1.0, 0.96),
         )
         self.step_banner = OnscreenText(
             text="",
-            pos=(-0.78, 0.62),
+            pos=(-1.06, 0.73),
             scale=0.030,
-            fg=(0.68, 0.88, 0.98, 0.95),
+            fg=(0.56, 0.92, 1.0, 0.96),
             align=TextNode.ACenter,
             font=self.font,
-            parent=self.hangar_ui,
+            parent=self.setup_chrome,
             mayChange=True,
         )
         self.step_title = OnscreenText(
             text="",
-            pos=(-1.30, 0.50),
-            scale=0.046,
-            fg=(1.0, 0.88, 0.42, 1.0),
+            pos=(-1.52, 0.61),
+            scale=0.048,
+            fg=(1.0, 0.90, 0.38, 1.0),
+            shadow=(0, 0, 0, 0.9),
             align=TextNode.ALeft,
             font=self.font,
-            parent=self.hangar_ui,
+            parent=self.setup_chrome,
             mayChange=True,
         )
 
-        # Step containers
         self.step_frames = [self.hangar_ui.attach_new_node(f"hangar_step_{i}") for i in range(5)]
 
-        # --- Step 0: Simple Game Explanation ---
-        intro_text = (
-            "VRゴーグルで機械の鳥を操り、\n"
-            "正面から来る旅客機を撃墜せよ。\n"
-            "\n"
-            "・マウス移動：操舵\n"
-            "・左クリック：ブースト（電力消費）\n"
-            "・右クリック：スルー（乱気流注意）\n"
-            "・急所を狙えば「墜落」、\n"
-            "  威力不足なら「不時着」（評価低下）\n"
-            "\n"
-            "※1回突撃するごとに機体は破壊。\n"
-            "  バッテリーが切れるとゲームオーバー。"
+        # --- Step 0: Cinematic Title Start Screen (no clunky box!) ---
+        # Subtle dark gradient strip along bottom for the Start prompt
+        DirectFrame(
+            frameColor=(0.02, 0.05, 0.10, 0.52),
+            frameSize=(-2.0, 2.0, -0.92, -0.58),
+            parent=self.step_frames[0],
         )
+
+        # Sweeping stylized arc line under the title (inspired by modern title screens)
+        arc = LineSegs("title_swoosh")
+        arc.set_thickness(2.4)
+        arc.set_color(0.45, 0.94, 1.0, 0.92)
+        for i in range(41):
+            t = i / 40.0
+            ax = -1.25 + t * 1.95
+            az = 0.20 - 0.16 * math.sin(t * math.pi) + 0.12 * math.sin(t * math.pi * 2.0)
+            if i == 0:
+                arc.move_to(ax, 0, az)
+            else:
+                arc.draw_to(ax, 0, az)
+        arc_np = self.step_frames[0].attach_new_node(arc.create())
+        arc_np.set_transparency(TransparencyAttrib.M_alpha)
+
         OnscreenText(
-            text=intro_text,
-            pos=(-1.30, 0.34),
-            scale=0.034,
-            fg=(0.90, 0.96, 1.0, 1.0),
+            text="バード",
+            pos=(-1.18, 0.44),
+            scale=0.155,
+            fg=(0.98, 0.99, 1.0, 1.0),
+            shadow=(0.04, 0.18, 0.34, 0.92),
             align=TextNode.ALeft,
             font=self.font,
+            parent=self.step_frames[0],
+        )
+        OnscreenText(
+            text="ストライカー",
+            pos=(-0.92, 0.18),
+            scale=0.155,
+            fg=(0.98, 0.99, 1.0, 1.0),
+            shadow=(0.04, 0.18, 0.34, 0.92),
+            align=TextNode.ALeft,
+            font=self.font,
+            parent=self.step_frames[0],
+        )
+        OnscreenText(
+            text="VRゴーグル鳥視点フライト  //  マウス操作: 移動で操舵 ・ 左でブースト ・ 右でスルー",
+            pos=(0, -0.64),
+            scale=0.032,
+            fg=(0.76, 0.92, 1.0, 0.92),
+            shadow=(0, 0, 0, 0.9),
+            align=TextNode.ACenter,
+            font=self.font,
+            parent=self.step_frames[0],
+        )
+
+        # Glowing cyan underline under "Click to Start"
+        glow_ls = LineSegs("start_glow")
+        glow_ls.set_thickness(2.6)
+        glow_ls.set_color(0.28, 0.95, 1.0, 0.95)
+        glow_ls.move_to(-0.46, 0, -0.77)
+        glow_ls.draw_to(0.46, 0, -0.77)
+        self.step_frames[0].attach_new_node(glow_ls.create()).set_transparency(TransparencyAttrib.M_alpha)
+
+        self.start_tap_btn = DirectButton(
+            text="Click to Start",
+            text_scale=0.056,
+            text_font=self.font,
+            text_fg=(0.96, 0.99, 1.0, 1.0),
+            text_shadow=(0.15, 0.85, 1.0, 0.9),
+            relief=DGG.FLAT,
+            frameColor=(0.0, 0.0, 0.0, 0.0),
+            frameSize=(-0.48, 0.48, -0.06, 0.06),
+            pos=(0, 0, -0.76),
+            command=self._next_hangar_step,
             parent=self.step_frames[0],
         )
         self.intro_hs_text = OnscreenText(
             text="",
-            pos=(-0.78, -0.48),
-            scale=0.040,
-            fg=(1.0, 0.90, 0.30, 1.0),
-            align=TextNode.ACenter,
+            pos=(1.18, -0.84),
+            scale=0.032,
+            fg=(1.0, 0.88, 0.32, 0.95),
+            shadow=(0, 0, 0, 0.9),
+            align=TextNode.ARight,
             font=self.font,
             parent=self.step_frames[0],
             mayChange=True,
         )
+
+        # Navigation buttons inside left setup card (created after step_frames)
 
         # --- Step 1: Mechanical Bird Selection ---
         self.bird_buttons: list[DirectButton] = []
         for idx, b in enumerate(BIRD_SPECS):
             btn = DirectButton(
-                text=(
-                    f"{b.name_jp}\n"
-                    f"{b.description}\n"
-                    f"速度 {b.base_speed:.0f} / 耐久 {b.max_durability:.0f} / 燃費 {b.energy_efficiency:.2f}x"
-                ),
+                text=f"{b.name_jp}\n速度 {b.base_speed:.0f} / 耐久 {b.max_durability:.0f} / 燃費 {b.energy_efficiency:.2f}x",
                 text_scale=0.031,
                 text_font=self.font,
-                text_fg=(0.95, 0.98, 1.0, 1.0),
-                text_pos=(0, 0.035),
+                text_fg=(0.96, 0.99, 1.0, 1.0),
+                text_pos=(0, 0.030),
                 relief=DGG.FLAT,
-                frameSize=(-0.54, 0.54, -0.105, 0.105),
-                pos=(-0.78, 0, 0.25 - idx * 0.24),
+                frameSize=(-0.48, 0.48, -0.105, 0.105),
+                pos=(-1.06, 0, 0.36 - idx * 0.25),
                 command=self._select_bird,
                 extraArgs=[idx],
                 parent=self.step_frames[1],
@@ -314,14 +370,14 @@ class BirdStrikerApp(ShowBase):
         self.bomb_buttons: list[DirectButton] = []
         for idx, bm in enumerate(BOMB_LOAD_SPECS):
             btn = DirectButton(
-                text=f"{bm.name_jp}   |   消費 {bm.energy_multiplier:.2f}x   |   威力 {bm.destructive_power:.0f}",
-                text_scale=0.032,
+                text=f"{bm.name_jp}  |  消費 {bm.energy_multiplier:.2f}x  |  威力 {bm.destructive_power:.0f}",
+                text_scale=0.031,
                 text_font=self.font,
-                text_fg=(0.95, 0.98, 1.0, 1.0),
+                text_fg=(0.96, 0.99, 1.0, 1.0),
                 text_pos=(0, -0.008),
                 relief=DGG.FLAT,
-                frameSize=(-0.54, 0.54, -0.072, 0.072),
-                pos=(-0.78, 0, 0.28 - idx * 0.17),
+                frameSize=(-0.48, 0.48, -0.072, 0.072),
+                pos=(-1.06, 0, 0.38 - idx * 0.175),
                 command=self._select_bomb,
                 extraArgs=[idx],
                 parent=self.step_frames[2],
@@ -333,13 +389,13 @@ class BirdStrikerApp(ShowBase):
         for idx, bat in enumerate(BATTERY_CAP_SPECS):
             btn = DirectButton(
                 text=bat.name_jp,
-                text_scale=0.034,
+                text_scale=0.032,
                 text_font=self.font,
-                text_fg=(0.95, 0.98, 1.0, 1.0),
+                text_fg=(0.96, 0.99, 1.0, 1.0),
                 text_pos=(0, -0.009),
                 relief=DGG.FLAT,
-                frameSize=(-0.54, 0.54, -0.085, 0.085),
-                pos=(-0.78, 0, 0.24 - idx * 0.21),
+                frameSize=(-0.48, 0.48, -0.085, 0.085),
+                pos=(-1.06, 0, 0.34 - idx * 0.22),
                 command=self._select_battery,
                 extraArgs=[idx],
                 parent=self.step_frames[3],
@@ -349,9 +405,9 @@ class BirdStrikerApp(ShowBase):
         # --- Step 4: Final Confirmation & Launch ---
         self.summary_text = OnscreenText(
             text="",
-            pos=(-1.30, 0.34),
+            pos=(-1.50, 0.44),
             scale=0.035,
-            fg=(0.88, 0.96, 1.0, 1.0),
+            fg=(0.90, 0.97, 1.0, 1.0),
             align=TextNode.ALeft,
             font=self.font,
             parent=self.step_frames[4],
@@ -364,14 +420,14 @@ class BirdStrikerApp(ShowBase):
             text_fg=(0.9, 0.95, 1.0, 1.0),
             text_pos=(0, -0.009),
             relief=DGG.FLAT,
-            frameColor=(0.18, 0.24, 0.34, 0.95),
-            frameSize=(-0.38, 0.38, -0.048, 0.048),
-            pos=(-0.78, 0, -0.44),
+            frameColor=(0.14, 0.26, 0.40, 0.95),
+            frameSize=(-0.38, 0.38, -0.050, 0.050),
+            pos=(-1.06, 0, -0.44),
             command=self._toggle_invert_y,
             parent=self.step_frames[4],
         )
 
-        # Navigation buttons at bottom of wizard panel
+        # Navigation buttons inside left setup card
         self.back_btn = DirectButton(
             text="戻る",
             text_scale=0.038,
@@ -379,24 +435,24 @@ class BirdStrikerApp(ShowBase):
             text_fg=(0.95, 0.98, 1.0, 1.0),
             text_pos=(0, -0.010),
             relief=DGG.FLAT,
-            frameColor=(0.20, 0.25, 0.34, 0.95),
-            frameSize=(-0.22, 0.22, -0.062, 0.062),
-            pos=(-1.12, 0, -0.76),
+            frameColor=(0.16, 0.22, 0.32, 0.95),
+            frameSize=(-0.20, 0.20, -0.060, 0.060),
+            pos=(-1.34, 0, -0.74),
             command=self._prev_hangar_step,
-            parent=self.hangar_ui,
+            parent=self.setup_chrome,
         )
         self.next_btn = DirectButton(
             text="次へ",
             text_scale=0.042,
             text_font=self.font,
-            text_fg=(0.04, 0.08, 0.10, 1.0),
+            text_fg=(0.03, 0.08, 0.12, 1.0),
             text_pos=(0, -0.011),
             relief=DGG.FLAT,
-            frameColor=(0.25, 0.92, 0.62, 0.98),
-            frameSize=(-0.32, 0.32, -0.068, 0.068),
-            pos=(-0.54, 0, -0.76),
+            frameColor=(0.24, 0.90, 1.0, 0.98),
+            frameSize=(-0.27, 0.27, -0.064, 0.064),
+            pos=(-0.82, 0, -0.74),
             command=self._next_hangar_step,
-            parent=self.hangar_ui,
+            parent=self.setup_chrome,
         )
 
     def _prev_hangar_step(self):
@@ -429,15 +485,15 @@ class BirdStrikerApp(ShowBase):
 
     def _refresh_hangar_ui(self):
         step_titles = [
-            "ゲーム説明",
+            "タイトル",
             "機体を選ぶ",
             "爆弾の量を選ぶ",
             "バッテリー上限",
             "出撃確認",
         ]
-        labels = ["説明", "①機体", "②爆弾", "③電力", "④出撃"]
-        banner = "  ->  ".join(
-            f"[{lbl}]" if i == self.hangar_step else lbl for i, lbl in enumerate(labels)
+        labels = ["①機体", "②爆弾", "③電力", "④出撃"]
+        banner = "  >  ".join(
+            f"[{lbl}]" if (i + 1) == self.hangar_step else lbl for i, lbl in enumerate(labels)
         )
         self.step_banner.setText(banner)
         self.step_title.setText(step_titles[self.hangar_step])
@@ -449,21 +505,16 @@ class BirdStrikerApp(ShowBase):
                 frame.hide()
 
         if self.hangar_step == 0:
-            self.back_btn.hide()
-            self.next_btn["text"] = "スタート"
-            self.next_btn["frameSize"] = (-0.42, 0.42, -0.068, 0.068)
-            self.next_btn.set_pos(-0.78, 0, -0.76)
-            self.next_btn["frameColor"] = (0.28, 0.86, 1.0, 0.98)
+            self.setup_chrome.hide()
         else:
+            self.setup_chrome.show()
             self.back_btn.show()
-            self.next_btn["frameSize"] = (-0.32, 0.32, -0.068, 0.068)
-            self.next_btn.set_pos(-0.54, 0, -0.76)
             if self.hangar_step == 4:
                 self.next_btn["text"] = "出撃"
                 self.next_btn["frameColor"] = (0.25, 0.92, 0.62, 0.98)
             else:
                 self.next_btn["text"] = "次へ"
-                self.next_btn["frameColor"] = (0.28, 0.86, 1.0, 0.98)
+                self.next_btn["frameColor"] = (0.24, 0.90, 1.0, 0.98)
 
         for i, btn in enumerate(self.bird_buttons):
             b_spec = BIRD_SPECS[i]
@@ -532,10 +583,10 @@ class BirdStrikerApp(ShowBase):
             self.rain_np = None
         self.render.clearFog()
         self.set_background_color(0.28, 0.52, 0.82, 1.0)
-        # 3rd-person camera inside the Control Room showing operator, VR goggles & bird
-        self.cam.set_pos(3.55, 0.25, 2.75)
-        self.cam.look_at(1.25, 5.2, 1.55)
-        self.camLens.setFov(64)
+        # 3rd-person camera inside the Control Room framing operator, VR goggles & bird cleanly on the right
+        self.cam.set_pos(3.75, -0.25, 2.55)
+        self.cam.look_at(0.45, 5.4, 1.48)
+        self.camLens.setFov(62)
         self.hangar_ui.show()
         self._refresh_hangar_ui()
 
@@ -781,125 +832,229 @@ class BirdStrikerApp(ShowBase):
         self.calc_t = 0.0
 
         is_crash = result.outcome == "CRASH"
-        title = "RESULT  —  墜落撃墜！" if is_crash else "RESULT  —  不時着（評価低下）"
-        title_col = (1.0, 0.36, 0.22, 1.0) if is_crash else (1.0, 0.78, 0.24, 1.0)
+        title = "墜 落 撃 墜" if is_crash else "不 時 着"
+        title_col = (1.0, 0.84, 0.28, 1.0) if is_crash else (1.0, 0.56, 0.20, 1.0)
 
+        # Translucent navy HUD tint over 3D world + outer chamfered frame & grid
         DirectFrame(
-            frameColor=(0.02, 0.04, 0.08, 0.88),
-            frameSize=(-1.32, 1.32, -0.84, 0.84),
+            frameColor=(0.02, 0.06, 0.14, 0.62),
+            frameSize=(-2.0, 2.0, -1.0, 1.0),
             parent=self.result_ui,
         )
+        make_arcade_outer_frame(self.result_ui, aspect=self.getAspectRatio())
 
+        # Big bold centered arcade title ("完勝" style)
         OnscreenText(
             text=title,
-            pos=(0, 0.71),
-            scale=0.056,
+            pos=(0.02, 0.70),
+            scale=0.135,
             fg=title_col,
+            shadow=(0.02, 0.05, 0.12, 0.96),
             align=TextNode.ACenter,
             font=self.font,
             parent=self.result_ui,
         )
 
-        # Left Panel: 7-Part Aircraft Structural Analysis Diagram
+        # Left Panel: 7-Part Aircraft Scan Diagram (mirrors pilot spot on EXVS layout)
         AircraftAnalysisWidget(
             parent=self.result_ui,
             font=self.font,
             hit_part_id=result.hit_part_id,
-            center_x=-0.68,
+            center_x=-0.92,
             center_z=-0.02,
+            scale=0.88,
         )
 
-        # Right Panel: Commercial-Game Result Card
+        # Center-Top Strip 1: Casualties + 10-segment cyan bar gauge
+        _, self.strip_casualty_val, self.casualty_segs = make_cyan_bar_strip(
+            self.result_ui,
+            left=-0.46,
+            right=0.38,
+            bottom=0.36,
+            top=0.49,
+            label_text="死者数",
+            font=self.font,
+            value_text="0",
+            with_segmented_gauge=True,
+        )
+
+        # Center-Top Strip 2: Bird status ("機体大破")
+        _, self.strip_bird_val, _ = make_cyan_bar_strip(
+            self.result_ui,
+            left=-0.46,
+            right=0.38,
+            bottom=0.14,
+            top=0.27,
+            label_text="使用機体",
+            font=self.font,
+            value_text="大破",
+            with_segmented_gauge=False,
+        )
+
+        # Right Bonus Header Strip ("バトル ボーナス" style)
+        _, self.bonus_header_val, _ = make_cyan_bar_strip(
+            self.result_ui,
+            left=0.44,
+            right=1.32,
+            bottom=0.41,
+            top=0.52,
+            label_text="撃墜ボーナス",
+            font=self.font,
+            value_text="0",
+            tab_ratio=0.52,
+        )
+
+        # Right Bonus Table Rows (6 rows separated by crisp cyan lines)
         DirectFrame(
-            frameColor=(0.04, 0.08, 0.14, 0.94),
-            frameSize=(-0.14, 1.24, -0.52, 0.44),
-            pos=(0.0, 0, -0.02),
+            frameColor=(0.02, 0.06, 0.14, 0.86),
+            frameSize=(0.44, 1.32, -0.05, 0.40),
             parent=self.result_ui,
         )
+        self.bonus_row_labels: list[OnscreenText] = []
+        self.bonus_row_vals: list[OnscreenText] = []
+        r_ls = LineSegs("bonus_rows")
+        r_ls.set_color(0.20, 0.65, 0.88, 0.55)
+        for idx in range(6):
+            rz = 0.345 - idx * 0.072
+            r_ls.move_to(0.45, 0, rz - 0.028)
+            r_ls.draw_to(1.31, 0, rz - 0.028)
+            lbl = OnscreenText(
+                text="",
+                pos=(0.47, rz),
+                scale=0.029,
+                fg=(0.86, 0.96, 1.0, 0.96),
+                align=TextNode.ALeft,
+                font=self.font,
+                parent=self.result_ui,
+                mayChange=True,
+            )
+            val = OnscreenText(
+                text="",
+                pos=(1.30, rz),
+                scale=0.030,
+                fg=(0.55, 0.95, 1.0, 1.0),
+                align=TextNode.ARight,
+                font=self.font,
+                parent=self.result_ui,
+                mayChange=True,
+            )
+            self.bonus_row_labels.append(lbl)
+            self.bonus_row_vals.append(val)
+        self.result_ui.attach_new_node(r_ls.create()).set_transparency(TransparencyAttrib.M_alpha)
 
-        # Rank Badge box (top-right of card)
+        # Bottom Signature Banner ("スコア合計 + RANK A + 3775 + NEW RECORD")
+        make_ui_panel(
+            self.result_ui,
+            left=-0.46,
+            right=1.32,
+            bottom=-0.56,
+            top=-0.14,
+            fill_rgba=(0.02, 0.07, 0.15, 0.92),
+            border_rgba=(0.35, 0.88, 1.0, 0.95),
+            accent_rgba=(0.35, 0.90, 1.0, 0.95),
+        )
+        # Left cyan tabs inside bottom banner
         DirectFrame(
-            frameColor=(0.08, 0.14, 0.22, 0.96),
-            frameSize=(0.82, 1.18, 0.06, 0.38),
-            pos=(0.0, 0, -0.02),
+            frameColor=(0.12, 0.52, 0.74, 0.88),
+            frameSize=(-0.46, -0.06, -0.34, -0.152),
+            parent=self.result_ui,
+        )
+        DirectFrame(
+            frameColor=(0.08, 0.34, 0.54, 0.85),
+            frameSize=(-0.46, -0.06, -0.56, -0.35),
             parent=self.result_ui,
         )
         OnscreenText(
-            text="RANK",
-            pos=(1.00, 0.31),
+            text="■ スコア合計",
+            pos=(-0.43, -0.26),
+            scale=0.034,
+            fg=(0.95, 0.99, 1.0, 1.0),
+            align=TextNode.ALeft,
+            font=self.font,
+            parent=self.result_ui,
+        )
+        OnscreenText(
+            text="■ 機体ハイスコア",
+            pos=(-0.43, -0.47),
             scale=0.028,
-            fg=(0.62, 0.86, 0.98, 0.95),
-            align=TextNode.ACenter,
+            fg=(0.76, 0.94, 1.0, 0.95),
+            align=TextNode.ALeft,
             font=self.font,
             parent=self.result_ui,
         )
-        self.rank_badge_np = OnscreenText(
-            text="...",
-            pos=(1.00, 0.14),
-            scale=0.115,
-            fg=(1.0, 0.88, 0.28, 1.0),
-            align=TextNode.ACenter,
-            font=self.font,
-            parent=self.result_ui,
-            mayChange=True,
-        )
-
-        self.calc_text_np = OnscreenText(
-            text="",
-            pos=(-0.09, 0.34),
-            scale=0.032,
-            fg=(0.90, 0.96, 1.0, 1.0),
+        self.hs_banner_val = OnscreenText(
+            text=f"{self.current_high_score:,}",
+            pos=(0.56, -0.48),
+            scale=0.036,
+            fg=(0.82, 0.95, 1.0, 0.95),
             align=TextNode.ALeft,
             font=self.font,
             parent=self.result_ui,
             mayChange=True,
         )
 
-        self.calc_total_np = OnscreenText(
-            text="",
-            pos=(0.55, -0.18),
-            scale=0.046,
-            fg=(1.0, 0.92, 0.30, 1.0),
+        # Giant Center RANK Letter overlapping the bar
+        OnscreenText(
+            text="RANK",
+            pos=(0.02, -0.43),
+            scale=0.038,
+            fg=(0.78, 0.94, 1.0, 0.95),
+            shadow=(0, 0, 0, 0.95),
+            align=TextNode.ARight,
+            font=self.font,
+            parent=self.result_ui,
+        )
+        self.rank_badge_np = OnscreenText(
+            text="...",
+            pos=(0.20, -0.45),
+            scale=0.22,
+            fg=(1.0, 0.88, 0.28, 1.0),
+            shadow=(0.02, 0.04, 0.08, 0.98),
             align=TextNode.ACenter,
             font=self.font,
             parent=self.result_ui,
             mayChange=True,
         )
 
-        # Evaluation gauge bar
-        DirectFrame(
-            frameColor=(0.10, 0.14, 0.20, 0.95),
-            frameSize=(-0.56, 0.56, -0.028, 0.028),
-            pos=(0.55, 0, -0.34),
-            parent=self.result_ui,
-        )
-        self.eval_bar_fill = DirectFrame(
-            frameColor=(0.25, 0.88, 0.62, 0.95),
-            frameSize=(0.0, 1.12 * (prev_rating / 100.0), -0.022, 0.022),
-            pos=(-0.01, 0, -0.34),
-            parent=self.result_ui,
-        )
-        self.eval_label_np = OnscreenText(
-            text="",
-            pos=(0.55, -0.44),
-            scale=0.032,
-            fg=(0.88, 0.96, 1.0, 1.0),
-            align=TextNode.ACenter,
+        # Big Right Score + Glowing NEW RECORD badge
+        self.calc_total_np = OnscreenText(
+            text="0",
+            pos=(1.27, -0.34),
+            scale=0.105,
+            fg=(0.98, 1.0, 1.0, 1.0),
+            shadow=(0, 0, 0, 0.95),
+            align=TextNode.ARight,
             font=self.font,
             parent=self.result_ui,
             mayChange=True,
         )
+        self.new_record_frame = DirectFrame(
+            frameColor=(0.92, 0.26, 0.06, 0.96),
+            frameSize=(0.82, 1.29, -0.535, -0.455),
+            parent=self.result_ui,
+        )
+        self.new_record_text = OnscreenText(
+            text="NEW RECORD",
+            pos=(1.055, -0.51),
+            scale=0.035,
+            fg=(1.0, 0.96, 0.85, 1.0),
+            shadow=(0, 0, 0, 0.9),
+            align=TextNode.ACenter,
+            font=self.font,
+            parent=self.new_record_frame,
+        )
+        self.new_record_frame.hide()
 
         self.result_action_btn = DirectButton(
             text="スキップ",
-            text_scale=0.042,
+            text_scale=0.040,
             text_font=self.font,
-            text_fg=(0.04, 0.08, 0.10, 1.0),
-            text_pos=(0, -0.012),
+            text_fg=(0.03, 0.08, 0.12, 1.0),
+            text_pos=(0, -0.011),
             relief=DGG.FLAT,
-            frameColor=(0.95, 0.78, 0.28, 0.96),
-            frameSize=(-0.44, 0.44, -0.066, 0.066),
-            pos=(0.55, 0, -0.66),
+            frameColor=(0.95, 0.78, 0.28, 0.98),
+            frameSize=(-0.34, 0.34, -0.058, 0.058),
+            pos=(0.98, 0, -0.72),
             command=self._on_result_action_click,
             parent=self.result_ui,
         )
@@ -913,87 +1068,69 @@ class BirdStrikerApp(ShowBase):
             self._continue_after_strike()
 
     def _update_sequential_score_ui(self, dt: float):
-        if self.pending_result is None or self.calc_text_np is None or self.calc_total_np is None:
+        if self.pending_result is None or self.calc_total_np is None:
             return
         self.calc_t = min(self.calc_duration, self.calc_t + min(dt, 0.05))
         r = self.pending_result
-        base_pts = r.casualties * 10
-        s1 = base_pts * r.alt_multiplier
-        s2 = s1 * r.terrain_multiplier
-        s3 = s2 * r.weather_multiplier
-        s4 = s3 * r.size_multiplier * r.part_multiplier
-        s5 = s4 * r.outcome_multiplier * r.battery_bonus
 
-        steps: list[tuple[float, str, float]] = [
-            (0.05, f"死者数　　　{r.casualties:,} 名", float(base_pts)),
-            (0.42, f"高度・地形　{r.altitude_m:.0f}m / {r.terrain_name}", s2),
-            (0.79, f"天候・機体　{r.weather_name} / {r.plane_name}", s3),
-            (1.16, f"命中部位　　{r.hit_part_name} (×{r.part_multiplier:.2f})", s4),
-            (1.53, f"結果　　　　{'墜落' if r.outcome == 'CRASH' else '不時着'}", s5),
-            (1.90, "使用機体　　大破（次機は電池全回復）", float(r.total_points)),
+        # Segmented casualty strip roll-up
+        cas_p = min(1.0, self.calc_t / 0.85)
+        shown_cas = int(round(r.casualties * cas_p))
+        self.strip_casualty_val.setText(f"{shown_cas:,}")
+        lit_segs = max(1, int(round((r.casualties / max(1, r.total_passengers)) * len(self.casualty_segs) * cas_p)))
+        for i, seg in enumerate(self.casualty_segs):
+            seg["frameColor"] = (0.28, 0.90, 1.0, 0.96) if i < lit_segs else (0.08, 0.16, 0.26, 0.70)
+
+        # Reveal the 6 bonus rows sequentially
+        rows = [
+            (0.25, f"高度 ({r.altitude_m:.0f}m)", f"×{r.alt_multiplier:.2f}"),
+            (0.55, f"地形 ({r.terrain_name})", f"×{r.terrain_multiplier:.2f}"),
+            (0.85, f"天候 ({r.weather_name})", f"×{r.weather_multiplier:.2f}"),
+            (1.15, f"機体 ({r.plane_name})", f"×{r.size_multiplier:.2f}"),
+            (1.45, f"部位 ({r.hit_part_name})", f"×{r.part_multiplier:.2f}"),
+            (1.75, f"結果 ({'墜落' if r.outcome == 'CRASH' else '不時着'})", f"×{r.outcome_multiplier:.2f}"),
         ]
-
-        visible_lines = []
-        running_val = 0.0
-        for threshold, line, val in steps:
-            if self.calc_t >= threshold:
-                visible_lines.append(line)
-                running_val = val
+        for idx, (thresh, l_txt, v_txt) in enumerate(rows):
+            if self.calc_t >= thresh:
+                self.bonus_row_labels[idx].setText(l_txt)
+                self.bonus_row_vals[idx].setText(v_txt)
             else:
-                break
+                self.bonus_row_labels[idx].setText("")
+                self.bonus_row_vals[idx].setText("")
 
-        self.calc_text_np.setText("\n".join(visible_lines))
+        # Rolling total score & bonus header
+        score_p = min(1.0, self.calc_t / 2.25)
+        ease_p = 1.0 - (1.0 - score_p) ** 2
+        shown_pts = r.total_points if self.calc_t >= 2.25 else int(round(r.total_points * ease_p))
+        self.bonus_header_val.setText(f"{shown_pts:,}")
+        self.calc_total_np.setText(f"{shown_pts:,}")
 
-        # Smooth rolling counter
-        roll_p = min(1.0, self.calc_t / 2.25)
-        shown_pts = r.total_points if self.calc_t >= 2.25 else int(round(running_val * (0.4 + 0.6 * roll_p)))
-        if self.calc_t >= 2.25:
-            rec_badge = "  ★NEW RECORD!★" if self.pending_is_new_record else ""
-            self.calc_total_np.setText(
-                f"SCORE  {r.total_points:,}{rec_badge}\n"
-                f"{self.selected_bird.name_jp} 記録  {self.current_high_score:,}"
-            )
+        if self.calc_t >= 2.25 and self.pending_is_new_record:
+            self.new_record_frame.show()
         else:
-            self.calc_total_np.setText(f"SCORE  {shown_pts:,}")
+            self.new_record_frame.hide()
 
-        # Animate evaluation gauge from prev_rating -> new_rating
-        eval_p = max(0.0, min(1.0, (self.calc_t - 2.15) / 0.75))
+        # Rank animation
+        eval_p = max(0.0, min(1.0, (self.calc_t - 1.90) / 0.70))
         cur_eval = self.pending_prev_rating + (self.state.rating_score - self.pending_prev_rating) * eval_p
-        if self.eval_bar_fill is not None:
-            self.eval_bar_fill["frameSize"] = (0.0, 1.12 * (cur_eval / 100.0), -0.022, 0.022)
-            if cur_eval >= 78.0:
-                self.eval_bar_fill["frameColor"] = (0.25, 0.90, 0.62, 0.95)
-            elif cur_eval >= 55.0:
-                self.eval_bar_fill["frameColor"] = (0.95, 0.78, 0.24, 0.95)
-            else:
-                self.eval_bar_fill["frameColor"] = (1.0, 0.28, 0.22, 0.95)
-
-        if hasattr(self, "rank_badge_np") and self.rank_badge_np is not None:
-            grade = rating_grade_from_score(cur_eval)
-            self.rank_badge_np.setText(grade)
-            grade_cols = {
-                "S": (1.0, 0.90, 0.25, 1.0),
-                "A": (0.30, 0.96, 0.65, 1.0),
-                "B": (0.45, 0.88, 1.0, 1.0),
-                "C": (1.0, 0.74, 0.26, 1.0),
-                "D": (1.0, 0.30, 0.25, 1.0),
-            }
-            self.rank_badge_np.setFg(grade_cols.get(grade, (1, 1, 1, 1)))
-
-        if self.eval_label_np is not None:
-            if self.calc_t >= 2.65:
-                sign = "+" if r.rating_delta >= 0 else ""
-                self.eval_label_np.setText(f"{r.rating_reason}  ({sign}{r.rating_delta:.0f})")
-            else:
-                self.eval_label_np.setText("")
+        grade = rating_grade_from_score(cur_eval)
+        grade_cols = {
+            "S": (1.0, 0.90, 0.28, 1.0),
+            "A": (1.0, 0.84, 0.34, 1.0),
+            "B": (0.42, 0.92, 1.0, 1.0),
+            "C": (1.0, 0.68, 0.24, 1.0),
+            "D": (1.0, 0.28, 0.24, 1.0),
+        }
+        self.rank_badge_np.setText(grade)
+        self.rank_badge_np.setFg(grade_cols.get(grade, (1, 1, 1, 1)))
 
         if self.result_action_btn is not None:
             if self.calc_t >= self.calc_duration:
                 self.result_action_btn["text"] = "次の機体で出撃"
-                self.result_action_btn["frameColor"] = (0.28, 0.90, 0.62, 0.96)
+                self.result_action_btn["frameColor"] = (0.28, 0.92, 0.72, 0.98)
             else:
                 self.result_action_btn["text"] = "スキップ"
-                self.result_action_btn["frameColor"] = (0.95, 0.78, 0.28, 0.96)
+                self.result_action_btn["frameColor"] = (0.95, 0.78, 0.28, 0.98)
 
     def _continue_after_strike(self, skip_transition: bool = False):
         self.result_ui.node().removeAllChildren()

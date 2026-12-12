@@ -554,6 +554,21 @@ def world_to_plane_local(point: list[float] | tuple[float, float, float], target
     return lx, ly, lz
 
 
+def plane_local_to_world(local_pt: tuple[float, float, float], target: PlaneTarget) -> tuple[float, float, float]:
+    """Convert a plane-local point (scaled by plane size) into world coordinates."""
+    s_scale = target.size.scale
+    lx = local_pt[0] * s_scale
+    ly = local_pt[1] * s_scale
+    lz = local_pt[2] * s_scale
+    rad = math.radians(target.heading_deg)
+    c = math.cos(rad)
+    sn = math.sin(rad)
+    wx = target.pos[0] + lx * c - ly * sn
+    wy = target.pos[1] + lx * sn + ly * c
+    wz = target.pos[2] + lz
+    return wx, wy, wz
+
+
 def detect_plane_hit_part(
     point: list[float] | tuple[float, float, float],
     target: PlaneTarget,

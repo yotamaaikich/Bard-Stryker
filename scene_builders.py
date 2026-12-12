@@ -597,10 +597,45 @@ def build_control_room(bird: BirdSpec, bomb_count: int) -> tuple[NodePath, NodeP
         leg.reparent_to(room)
 
     for mx, mh in ((0.65, 16), (2.15, -16)):
-        mon = make_box("monitor", 0.95, 0.06, 0.58, (0.10, 0.48, 0.68, 1.0))
+        mon = make_box("monitor", 0.95, 0.06, 0.58, (0.06, 0.24, 0.38, 1.0))
         mon.set_pos(mx, 4.85, 1.42)
         mon.set_h(mh)
         mon.reparent_to(room)
+        # Glowing cyan bezel + radar lines on monitor face
+        mon_trim = make_box("mon_trim", 0.99, 0.04, 0.62, (0.20, 0.78, 0.96, 1.0))
+        mon_trim.set_pos(mx, 4.86, 1.42)
+        mon_trim.set_h(mh)
+        mon_trim.reparent_to(room)
+        m_ls = LineSegs("mon_grid")
+        m_ls.set_color(0.32, 0.96, 1.0, 0.9)
+        for gz in (-0.16, 0.0, 0.16):
+            m_ls.move_to(-0.40, -0.04, gz)
+            m_ls.draw_to(0.40, -0.04, gz)
+        for gx in (-0.25, 0.0, 0.25):
+            m_ls.move_to(gx, -0.04, -0.22)
+            m_ls.draw_to(gx, -0.04, 0.22)
+        m_np = mon.attach_new_node(m_ls.create())
+        m_np.set_transparency(TransparencyAttrib.M_alpha)
+
+    # Distant city skyline & clouds visible outside the Control Room launch window!
+    sky_rng = random.Random(77)
+    for bx in range(-28, 32, 4):
+        bh = sky_rng.uniform(4.0, 14.0)
+        b_col = (0.18, 0.28, 0.42, 1.0)
+        bldg = make_box("skyline_bldg", 2.8, 2.8, bh, b_col)
+        bldg.set_pos(bx, 34.0 + sky_rng.uniform(0, 10), -4.0 + bh * 0.5)
+        bldg.reparent_to(room)
+    for cx, cy, cz in ((-10, 32, 6.2), (8, 36, 7.5), (18, 30, 5.2)):
+        puff = make_lathe(
+            "room_sky_cloud",
+            [(-3.0, 0.4, 0.0), (0.0, 2.2, 0.0), (3.0, 0.4, 0.0)],
+            (0.92, 0.96, 1.0, 0.9),
+            segments=10,
+            scale_x=1.6,
+            scale_z=0.55,
+        )
+        puff.set_pos(cx, cy, cz)
+        puff.reparent_to(room)
 
     # Operator silhouette seated in chair + VR Goggles on head (3rd-person anchor!)
     operator = NodePath("operator")
