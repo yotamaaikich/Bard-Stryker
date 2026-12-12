@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+import os
 import random
+from direct.actor.Actor import Actor
 from panda3d.core import (
     CardMaker,
     ColorBlendAttrib,
@@ -23,7 +25,36 @@ from panda3d.core import (
     Vec3,
 )
 
+try:
+    import gltf
+except ImportError:  # pragma: no cover - optional fallback
+    gltf = None
+
 from game_logic import BirdSpec, PlaneSizeSpec, TerrainId, WeatherSpec
+
+_ASSETS_MODELS_DIR = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "assets", "models")
+)
+
+
+def _load_blender_glb(filename: str, as_actor: bool = False) -> NodePath | Actor | None:
+    """Load a Blender-exported .glb model via panda3d-gltf if available."""
+    if gltf is None:
+        return None
+    full_path = os.path.join(_ASSETS_MODELS_DIR, filename)
+    if not os.path.isfile(full_path):
+        return None
+    settings = gltf.GltfSettings(legacy_materials=True, no_srgb=True)
+    model_root = gltf.load_model(full_path, gltf_settings=settings)
+    np = NodePath(model_root)
+    np.set_two_sided(False)
+    # Prevent Panda3D default white Material ambient from washing out dark PBR colors
+    for mat in np.findAllMaterials():
+        diff = mat.getDiffuse()
+        mat.setAmbient((diff.x * 0.55, diff.y * 0.55, diff.z * 0.55, 1.0))
+    if as_actor:
+        return Actor(np)
+    return np
 
 
 # ----------------------------------------------------------------------
@@ -218,233 +249,589 @@ def make_swept_wing(
 # ----------------------------------------------------------------------
 # Mechanical Bird & First-Person Cockpit Rig
 # ----------------------------------------------------------------------
-def _bird_palette(bird_id: str) -> tuple[tuple[float, float, float, float], tuple[float, float, float, float], tuple[float, float, float, float]]:
-    """Return (back_col, chest_col, eye_glow) inspired by realistic mechanical birds."""
+def _bird_palette(
+    bird_id: str,
+) -> tuple[
+    tuple[float, float, float, float],
+    tuple[float, float, float, float],
+    tuple[float, float, float, float],
+    tuple[float, float, float, float],
+]:
+    """Return (back_col, chest_col, eye_glow, accent_col) for each mechanical species."""
     if bird_id == "eagle":
-        return (0.18, 0.20, 0.25, 1.0), (0.72, 0.56, 0.28, 1.0), (1.0, 0.72, 0.22, 1.0)
+        return (
+            (0.20, 0.17, 0.16, 1.0),  # Dark charcoal-bronze armor
+            (0.84, 0.78, 0.66, 1.0),  # Warm ivory-gold breast/head plates
+            (1.00, 0.74, 0.16, 1.0),  # Fierce amber raptor optics
+            (0.92, 0.62, 0.18, 1.0),  # Gold trim
+        )
     if bird_id == "swallow":
-        return (0.14, 0.42, 0.80, 1.0), (0.93, 0.96, 0.99, 1.0), (0.25, 0.95, 1.0, 1.0)
-    # falcon / sparrow default (warm chestnut crown/back + armored white-silver chest + cyan optic eyes)
-    return (0.44, 0.29, 0.20, 1.0), (0.90, 0.92, 0.95, 1.0), (0.22, 0.92, 1.0, 1.0)
+        return (
+            (0.10, 0.28, 0.62, 1.0),  # Deep metallic cobalt blue
+            (0.93, 0.96, 1.00, 1.0),  # Crisp white belly
+            (0.22, 0.96, 1.00, 1.0),  # Cyan visor optics
+            (0.82, 0.34, 0.18, 1.0),  # Throat rust-orange accent
+        )
+    # falcon / sparrow default (inspired by armored sparrow-falcon drone)
+    return (
+        (0.42, 0.28, 0.20, 1.0),  # Chestnut-slate dorsal armor
+        (0.90, 0.92, 0.95, 1.0),  # Armored white-silver breast
+        (0.20, 0.92, 1.00, 1.0),  # Glowing cyan optic eyes
+        (0.22, 0.88, 1.00, 1.0),  # Cyan LED seam
+    )
+
+
+def _make_split_lathe(
+    name: str,
+    profile: list[tuple[float, float, float]],
+    top_col: tuple[float, float, float, float],
+    bot_col: tuple[float, float, float, float],
+    segments: int = 22,
+    scale_x: float = 1.0,
+    scale_z: float = 1.0,
+    split_sin: float = 0.08,
+    blend_band: float = 0.14,
+) -> NodePath:
+    """Single seamless lathe mesh with smooth dorsal/ventral armor coloring (zero z-fighting)."""
+    vformat = GeomVertexFormat.get_v3n3c4()
+    vdata = GeomVertexData(name, vformat, Geom.UH_static)
+    vertex = GeomVertexWriter(vdata, "vertex")
+    normal = GeomVertexWriter(vdata, "normal")
+    col = GeomVertexWriter(vdata, "color")
+
+    rings = len(profile)
+    stride = segments + 1
+    for i, (y, r, z_off) in enumerate(profile):
+        if i == 0:
+            dy = profile[1][0] - y
+            dr = profile[1][1] - r
+        elif i == rings - 1:
+            dy = y - profile[i - 1][0]
+            dr = r - profile[i - 1][1]
+        else:
+            dy = profile[i + 1][0] - profile[i - 1][0]
+            dr = profile[i + 1][1] - profile[i - 1][1]
+        ny = -dr / max(1e-4, math.hypot(dy, dr))
+        nr = dy / max(1e-4, math.hypot(dy, dr))
+
+        for j in range(stride):
+            theta = (j / segments) * math.tau
+            ct = math.cos(theta)
+            st = math.sin(theta)
+            vx = r * scale_x * ct
+            vz = z_off + r * scale_z * st
+            n_vec = Vec3(nr * ct / max(0.2, scale_x), ny, nr * st / max(0.2, scale_z))
+            if n_vec.length() > 1e-5:
+                n_vec.normalize()
+            else:
+                n_vec = Vec3(0, 1, 0)
+
+            w = max(0.0, min(1.0, (st - (split_sin - blend_band * 0.5)) / max(1e-3, blend_band)))
+            base_c = (
+                bot_col[0] + (top_col[0] - bot_col[0]) * w,
+                bot_col[1] + (top_col[1] - bot_col[1]) * w,
+                bot_col[2] + (top_col[2] - bot_col[2]) * w,
+                1.0,
+            )
+            shade = 0.86 + 0.14 * n_vec.get_z()
+            vertex.add_data3(vx, y, vz)
+            normal.add_data3(n_vec.get_x(), n_vec.get_y(), n_vec.get_z())
+            col.add_data4(base_c[0] * shade, base_c[1] * shade, base_c[2] * shade, 1.0)
+
+    tris = GeomTriangles(Geom.UH_static)
+    for i in range(rings - 1):
+        for j in range(segments):
+            a = i * stride + j
+            b = (i + 1) * stride + j
+            c = (i + 1) * stride + (j + 1)
+            d = i * stride + (j + 1)
+            tris.add_vertices(a, b, c)
+            tris.add_vertices(a, c, d)
+
+    geom = Geom(vdata)
+    geom.add_primitive(tris)
+    node = GeomNode(name)
+    node.add_geom(geom)
+    return NodePath(node)
+
+
+def _make_limb_segment(
+    name: str,
+    p0: tuple[float, float, float],
+    p1: tuple[float, float, float],
+    r0: float,
+    r1: float,
+    color: tuple[float, float, float, float],
+) -> NodePath:
+    """Create a tapered limb cylinder spanning exact 3D points p0 -> p1."""
+    v0 = Vec3(*p0)
+    v1 = Vec3(*p1)
+    diff = v1 - v0
+    length = max(0.02, diff.length())
+    seg = make_lathe(
+        name,
+        [(0.0, r0 * 0.7, 0.0), (0.04 * length, r0, 0.0), (0.96 * length, r1, 0.0), (length, r1 * 0.65, 0.0)],
+        color,
+        segments=10,
+    )
+    seg.set_pos(v0)
+    seg.look_at(v1)
+    return seg
+
+
+def _make_folded_wing_shell(
+    name: str,
+    side: int,
+    length: float,
+    width: float,
+    back_col: tuple[float, float, float, float],
+    chest_col: tuple[float, float, float, float],
+    dark_col: tuple[float, float, float, float],
+    led_col: tuple[float, float, float, float],
+) -> NodePath:
+    """Create a smooth contoured teardrop folded wing shell (replaces boxy feather planks)."""
+    shell = NodePath(name)
+
+    # Upper sculpted covert airfoil (hugs curved bird flank without sticking out)
+    profile = [
+        (-length * 0.62, 0.015, -0.09),
+        (-length * 0.36, 0.075, -0.05),
+        (-length * 0.05, 0.135, 0.01),
+        (length * 0.24, 0.120, 0.04),
+        (length * 0.42, 0.035, 0.03),
+    ]
+    cover = _make_split_lathe(
+        f"{name}_shell",
+        profile,
+        top_col=back_col,
+        bot_col=dark_col,
+        segments=14,
+        scale_x=width,
+        scale_z=1.35,
+        split_sin=-0.10,
+        blend_band=0.16,
+    )
+    cover.set_pos(side * 0.03, 0.0, 0.0)
+    cover.set_r(side * -18)
+    cover.set_p(-10)
+    cover.reparent_to(shell)
+
+    # Crisp primary feather accent ribs drawn cleanly with LineSegs (zero blocky geometry)
+    ls = LineSegs(f"{name}_feathers")
+    ls.set_thickness(2.0)
+    ls.set_color(*chest_col)
+    for k in range(5):
+        frac = k / 4.0
+        y0 = 0.10 * length - frac * 0.28 * length
+        z0 = 0.06 - frac * 0.05
+        y1 = -0.34 * length - frac * 0.24 * length
+        z1 = -0.03 - frac * 0.06
+        ls.move_to(side * (width * 0.11), y0, z0)
+        ls.draw_to(side * (width * 0.06), y1, z1)
+    shell.attach_new_node(ls.create())
+
+    # Glowing shoulder LED seam
+    led_ls = LineSegs(f"{name}_led")
+    led_ls.set_thickness(2.6)
+    led_ls.set_color(*led_col)
+    led_ls.move_to(side * (width * 0.09), length * 0.28, 0.06)
+    led_ls.draw_to(side * (width * 0.11), 0.0, 0.04)
+    shell.attach_new_node(led_ls.create())
+
+    return shell
+
+
+def _make_flight_wing(
+    bird: BirdSpec,
+    side: int,
+    back_col: tuple[float, float, float, float],
+    chest_col: tuple[float, float, float, float],
+    dark_col: tuple[float, float, float, float],
+) -> NodePath:
+    """Create one articulated spread wing hinged at the shoulder for flapping flight."""
+    pivot = NodePath(f"wing_pivot_{side}")
+    if bird.id == "eagle":
+        in_span, out_span, chord, sweep = 1.48, 1.48, 0.92, 0.30
+    elif bird.id == "swallow":
+        in_span, out_span, chord, sweep = 1.42, 1.56, 0.56, 0.72
+    else:
+        in_span, out_span, chord, sweep = 1.28, 1.24, 0.74, 0.42
+
+    inner = make_swept_wing(
+        f"wing_in_{side}",
+        side=side,
+        span=in_span,
+        root_chord=chord,
+        tip_chord=chord * 0.64,
+        sweep=sweep * 0.48,
+        dihedral=0.14,
+        thickness=0.095,
+        color=back_col,
+    )
+    inner.reparent_to(pivot)
+
+    outer = make_swept_wing(
+        f"wing_out_{side}",
+        side=side,
+        span=out_span,
+        root_chord=chord * 0.62,
+        tip_chord=chord * 0.18,
+        sweep=sweep,
+        dihedral=0.10,
+        thickness=0.055,
+        color=chest_col,
+    )
+    outer.set_pos(side * (in_span - 0.04), -sweep * 0.48, 0.14)
+    outer.reparent_to(pivot)
+
+    # Crisp primary feather lines along wing top (instead of thick rectangular boxes)
+    ls = LineSegs(f"wing_ribs_{side}")
+    ls.set_thickness(1.6)
+    ls.set_color(*dark_col)
+    for k in range(5):
+        frac = k / 4.0
+        x_in = side * (in_span * (0.45 + 0.45 * frac))
+        ls.move_to(x_in, chord * 0.25 - frac * sweep * 0.35, 0.08 + 0.08 * frac)
+        ls.draw_to(x_in + side * 0.26, -chord * 0.36 - frac * sweep * 0.55, 0.06 + 0.08 * frac)
+    pivot.attach_new_node(ls.create())
+    return pivot
 
 
 def build_mechanical_bird(bird: BirdSpec, bomb_count: int, perched: bool = False) -> NodePath:
-    """Build a detailed mechanical bird (rounded chest, glowing optic eyes, layered feathers, talons)."""
+    """Build a species-distinct mechanical bird using Blender .glb models (with procedural fallback)."""
+    _ = bomb_count  # Bombs are intentionally hidden externally per user request
+
+    flight_mesh = _load_blender_glb(f"bird_{bird.id}_flight.glb", as_actor=False)
+    perched_mesh = _load_blender_glb(f"bird_{bird.id}_perched.glb", as_actor=False) if perched else None
+
+    if flight_mesh is not None and (not perched or perched_mesh is not None):
+        root = NodePath(f"bird_{bird.id}")
+        flight_mesh.reparent_to(root)
+        flight_mesh.set_name("flight_mesh")
+        root.set_python_tag("flight_mesh", flight_mesh)
+        if perched and perched_mesh is not None:
+            perched_mesh.reparent_to(root)
+            perched_mesh.set_name("perched_mesh")
+            perched_mesh.show()
+            flight_mesh.hide()
+            root.set_python_tag("perched_mesh", perched_mesh)
+        else:
+            flight_mesh.show()
+        return root
+
     root = NodePath(f"bird_{bird.id}")
-    back_col, chest_col, eye_glow = _bird_palette(bird.id)
+    back_col, chest_col, eye_glow, accent_col = _bird_palette(bird.id)
     dark_metal = (0.14, 0.16, 0.20, 1.0)
-    beak_col = (0.20, 0.23, 0.28, 1.0)
-    led_cyan = (0.24, 0.92, 1.0, 1.0)
+    beak_col = (0.18, 0.21, 0.26, 1.0) if bird.id != "eagle" else (0.86, 0.64, 0.20, 1.0)
+
+    # Species-specific structural proportions so Falcon, Eagle, and Swallow look genuinely distinct
+    if bird.id == "eagle":
+        len_s, rad_x, rad_z = 1.10, 1.08, 1.06
+        head_y, head_z, head_r = 0.72, 0.22, 0.23
+        beak_len, beak_drop = 0.34, -0.095
+        leg_h = 0.76
+    elif bird.id == "swallow":
+        len_s, rad_x, rad_z = 1.18, 0.76, 0.80
+        head_y, head_z, head_r = 0.76, 0.15, 0.175
+        beak_len, beak_drop = 0.26, -0.025
+        leg_h = 0.62
+    else:  # falcon / sparrow
+        len_s, rad_x, rad_z = 1.00, 0.94, 0.95
+        head_y, head_z, head_r = 0.64, 0.19, 0.205
+        beak_len, beak_drop = 0.24, -0.04
+        leg_h = 0.70
 
     body = root.attach_new_node("bird_body")
     if perched:
-        body.set_pos(0.0, 0.0, 0.78)
-        body.set_p(22)
+        body.set_pos(0.0, 0.0, leg_h)
+        body.set_p(24 if bird.id != "swallow" else 16)
     else:
         body.set_pos(0.0, 0.0, 0.0)
 
-    # Plump armored avian chest/torso
+    # 1. Single seamless bi-color torso (eliminates chest/dorsal clipping seams)
     torso_profile = [
-        (-0.82, 0.03, 0.02),
-        (-0.56, 0.20, 0.01),
-        (-0.20, 0.34, 0.00),
-        (0.18, 0.37, 0.00),
-        (0.50, 0.29, 0.04),
-        (0.72, 0.16, 0.08),
+        (-0.82 * len_s, 0.030, 0.02),
+        (-0.52 * len_s, 0.195, 0.01),
+        (-0.18 * len_s, 0.335, 0.00),
+        (0.18 * len_s, 0.365, 0.00),
+        (0.48 * len_s, 0.285, 0.04),
+        (0.70 * len_s, 0.155, 0.09),
     ]
-    chest = make_lathe("bird_chest", torso_profile, chest_col, segments=20, scale_x=0.90, scale_z=0.92)
-    chest.reparent_to(body)
+    torso = _make_split_lathe(
+        "bird_torso",
+        torso_profile,
+        top_col=back_col,
+        bot_col=chest_col,
+        segments=24,
+        scale_x=rad_x,
+        scale_z=rad_z,
+        split_sin=0.14 if bird.id != "eagle" else -0.05,
+        blend_band=0.12,
+    )
+    torso.reparent_to(body)
 
-    # Dorsal back armor shell (cleanly wraps over top of chest with zero z-fighting)
-    back_profile = [
-        (-0.80, 0.04, 0.10),
-        (-0.46, 0.23, 0.13),
-        (0.00, 0.33, 0.14),
-        (0.36, 0.30, 0.14),
-        (0.60, 0.19, 0.15),
-    ]
-    dorsal = make_lathe("bird_dorsal", back_profile, back_col, segments=18, scale_x=1.03, scale_z=0.66)
-    dorsal.reparent_to(body)
+    # Eagle gets an armored golden-trim neck mantle collar
+    if bird.id == "eagle":
+        collar = make_lathe(
+            "eagle_collar",
+            [(0.44, 0.29, 0.05), (0.58, 0.25, 0.09), (0.70, 0.17, 0.12)],
+            chest_col,
+            segments=18,
+            scale_x=1.06,
+            scale_z=0.98,
+        )
+        collar.reparent_to(body)
+    elif bird.id == "swallow":
+        # Crimson-orange throat bib unique to Swallow
+        bib = make_lathe(
+            "swallow_bib",
+            [(0.46, 0.15, -0.02), (0.62, 0.17, 0.03), (0.74, 0.10, 0.08)],
+            accent_col,
+            segments=14,
+            scale_x=0.72,
+            scale_z=0.80,
+        )
+        bib.reparent_to(body)
 
-    # Rounded avian head with crown cap, cheek plates, glowing dual optic eyes, and conical beak
+    # 2. Seamless bi-color head (single lathe mesh -> zero oval z-fighting patch!)
     head = body.attach_new_node("bird_head")
-    head.set_pos(0.0, 0.68, 0.18)
+    head.set_pos(0.0, head_y, head_z)
     if perched:
-        head.set_p(-20)
+        head.set_p(-20 if bird.id != "swallow" else -14)
 
     skull_profile = [
-        (-0.21 * math.cos(a), 0.21 * math.sin(a), 0.0)
-        for a in [i * math.pi / 8.0 for i in range(9)]
+        (-head_r * math.cos(a), max(0.004, head_r * math.sin(a)), 0.0)
+        for a in [i * math.pi / 10.0 for i in range(11)]
     ]
-    skull = make_lathe("bird_skull", skull_profile, chest_col, segments=18, scale_x=0.94, scale_z=0.92)
-    skull.set_p(90)
+    head_top = chest_col if bird.id == "eagle" else back_col
+    head_bot = back_col if bird.id == "eagle" else chest_col
+    skull = _make_split_lathe(
+        "bird_skull",
+        skull_profile,
+        top_col=head_top,
+        bot_col=head_bot,
+        segments=22,
+        scale_x=0.90 if bird.id == "swallow" else 0.96,
+        scale_z=0.92,
+        split_sin=0.06,
+        blend_band=0.10,
+    )
     skull.reparent_to(head)
 
-    crown = make_lathe(
-        "bird_crown",
-        [(-0.21, 0.05, 0.10), (0.0, 0.215, 0.10), (0.20, 0.06, 0.08)],
-        back_col,
-        segments=16,
-        scale_x=1.04,
-        scale_z=0.66,
-    )
-    crown.reparent_to(head)
-
-    # Dark eye-mask + dual glowing circular camera eyes
+    # Dual glowing circular camera optics (+ fierce brow shields for Eagle)
     for side in (-1, 1):
         socket = make_lathe(
             f"eye_socket_{side}",
-            [(-0.04, 0.055, 0.0), (0.03, 0.055, 0.0)],
+            [(-0.025, 0.052, 0.0), (0.025, 0.052, 0.0)],
             dark_metal,
             segments=14,
         )
-        socket.set_pos(side * 0.165, 0.08, 0.04)
+        socket.set_pos(side * (head_r * 0.78), head_r * 0.42, head_r * 0.14)
         socket.set_h(side * -52)
         socket.reparent_to(head)
 
         iris = make_lathe(
             f"eye_iris_{side}",
-            [(0.02, 0.038, 0.0), (0.042, 0.028, 0.0)],
+            [(0.016, 0.036, 0.0), (0.036, 0.024, 0.0)],
             eye_glow,
             segments=14,
         )
-        iris.set_pos(side * 0.165, 0.08, 0.04)
+        iris.set_pos(side * (head_r * 0.78), head_r * 0.42, head_r * 0.14)
         iris.set_h(side * -52)
         iris.reparent_to(head)
 
-    # Sculpted sharp conical beak
-    beak_profile = [
-        (0.16, 0.095, -0.01),
-        (0.30, 0.055, -0.025),
-        (0.45, 0.006, -0.045),
-    ]
-    beak = make_lathe("bird_beak", beak_profile, beak_col, segments=12, scale_x=0.88, scale_z=0.78)
+        if bird.id == "eagle":
+            brow = make_box(f"eagle_brow_{side}", 0.03, 0.10, 0.022, dark_metal)
+            brow.set_pos(side * (head_r * 0.68), head_r * 0.42, head_r * 0.28)
+            brow.set_hpr(side * -52, -16, side * -14)
+            brow.reparent_to(head)
+
+    # Sculpted species-specific beak (hooked for Eagle, sleek needle for Swallow, stout cone for Falcon)
+    if bird.id == "eagle":
+        beak_profile = [
+            (head_r * 0.65, 0.095, -0.01),
+            (head_r * 0.65 + beak_len * 0.48, 0.068, -0.025),
+            (head_r * 0.65 + beak_len * 0.82, 0.034, -0.055),
+            (head_r * 0.65 + beak_len, 0.005, beak_drop),
+        ]
+    else:
+        beak_profile = [
+            (head_r * 0.70, 0.075, -0.01),
+            (head_r * 0.70 + beak_len * 0.55, 0.042, beak_drop * 0.55),
+            (head_r * 0.70 + beak_len, 0.005, beak_drop),
+        ]
+    beak = make_lathe("bird_beak", beak_profile, beak_col, segments=12, scale_x=0.84, scale_z=0.78)
     beak.reparent_to(head)
 
-    # Wings: tucked layered feathers when perched vs spread soaring wings in flight
+    # 3. Wings: clean folded teardrop shells (for perched hangar idle) + articulated flight wings (for launch flap & flight)
+    folded_root = body.attach_new_node("folded_wings")
+    flight_root = body.attach_new_node("flight_wings")
+    wing_len = 1.05 if bird.id == "swallow" else (0.98 if bird.id == "eagle" else 0.86)
+    wing_w = 0.62 if bird.id == "swallow" else (0.92 if bird.id == "eagle" else 0.76)
+
     for side in (-1, 1):
-        # Glowing cyan LED seam strip at shoulder
-        led = make_box(f"shoulder_led_{side}", 0.05, 0.36, 0.035, led_cyan)
-        led.set_pos(side * 0.31, 0.14, 0.04)
-        led.set_h(side * 10)
-        led.reparent_to(body)
+        fshell = _make_folded_wing_shell(
+            f"fold_shell_{side}",
+            side=side,
+            length=wing_len,
+            width=wing_w,
+            back_col=back_col,
+            chest_col=chest_col,
+            dark_col=dark_metal,
+            led_col=accent_col,
+        )
+        fshell.set_pos(side * (0.28 * rad_x), 0.05, 0.05)
+        fshell.reparent_to(folded_root)
 
-        if perched:
-            # Layered folded wing coverts + stepped primary feather blades hugging flanks
-            covert = make_swept_wing(
-                f"fold_covert_{side}",
-                side=side,
-                span=0.14,
-                root_chord=0.72,
-                tip_chord=0.38,
-                sweep=0.28,
-                dihedral=-0.22,
-                thickness=0.07,
-                color=back_col,
-            )
-            covert.set_pos(side * 0.25, -0.02, 0.12)
-            covert.set_r(side * -62)
-            covert.reparent_to(body)
+        fwing = _make_flight_wing(bird, side, back_col, chest_col, dark_metal)
+        fwing.set_pos(side * (0.22 * rad_x), 0.14, 0.08)
+        fwing.reparent_to(flight_root)
 
-            for f_i in range(4):
-                f_col = chest_col if f_i == 0 else dark_metal
-                feather = make_box(f"fold_f_{side}_{f_i}", 0.045, 0.72 - f_i * 0.06, 0.11, f_col)
-                feather.set_pos(side * (0.31 - f_i * 0.025), -0.32 - f_i * 0.10, 0.03 - f_i * 0.03)
-                feather.set_hpr(side * 12, -10 - f_i * 3, side * -14)
-                feather.reparent_to(body)
-        else:
-            inner = make_swept_wing(
-                f"bird_wing_in_{side}",
-                side=side,
-                span=1.35,
-                root_chord=0.76,
-                tip_chord=0.48,
-                sweep=0.35,
-                dihedral=0.14,
-                thickness=0.10,
-                color=back_col,
-            )
-            inner.set_pos(side * 0.24, 0.14, 0.06)
-            inner.reparent_to(body)
-
-            outer = make_swept_wing(
-                f"bird_wing_out_{side}",
-                side=side,
-                span=1.30,
-                root_chord=0.46,
-                tip_chord=0.14,
-                sweep=0.68,
-                dihedral=0.12,
-                thickness=0.06,
-                color=chest_col,
-            )
-            outer.set_pos(side * 1.52, -0.20, 0.20)
-            outer.reparent_to(body)
-
-            for f_i in range(4):
-                tip_f = make_box(f"tip_f_{side}_{f_i}", 0.42, 0.11, 0.025, dark_metal)
-                tip_f.set_pos(side * (2.55 + f_i * 0.05), -0.82 - f_i * 0.11, 0.30 + f_i * 0.015)
-                tip_f.set_h(side * (-18 - f_i * 6))
-                tip_f.reparent_to(body)
-
-    # Layered tail feather fan (5 overlapping feathers)
-    for t_i, ang in enumerate((-16, -8, 0, 8, 16)):
-        t_col = back_col if t_i in (1, 3) else dark_metal
-        tf = make_box(f"tail_f_{t_i}", 0.14, 0.68, 0.03, t_col)
-        tf.set_pos(math.sin(math.radians(ang)) * 0.22, -1.02, 0.02)
-        tf.set_h(ang)
-        tf.reparent_to(body)
-
-    # Articulated mechanical legs & 3-toed talons when perched on pedestal
     if perched:
+        folded_root.show()
+        flight_root.hide()
+    else:
+        folded_root.hide()
+        flight_root.show()
+
+    # 4. Tail geometry: Swallow gets deep V-forked tail; Falcon/Eagle get clean tapered fan tail
+    tail_root = body.attach_new_node("bird_tail")
+    if bird.id == "swallow":
         for side in (-1, 1):
-            thigh = make_lathe(
-                f"thigh_{side}",
-                [(-0.14, 0.055, 0.0), (0.12, 0.085, 0.0)],
-                chest_col,
-                segments=10,
+            streamer = make_swept_wing(
+                f"tail_fork_{side}",
+                side=side,
+                span=0.38,
+                root_chord=0.22,
+                tip_chord=0.05,
+                sweep=0.86,
+                dihedral=0.04,
+                thickness=0.025,
+                color=back_col,
             )
-            thigh.set_pos(side * 0.15, -0.02, 0.50)
-            thigh.set_p(68)
-            thigh.reparent_to(root)
-
-            shin = make_lathe(
-                f"shin_{side}",
-                [(-0.22, 0.028, 0.0), (0.20, 0.032, 0.0)],
-                dark_metal,
-                segments=10,
+            streamer.set_pos(side * 0.02, -0.82 * len_s, 0.02)
+            streamer.set_p(6)
+            streamer.reparent_to(tail_root)
+    else:
+        tail_span = 0.42 if bird.id == "eagle" else 0.30
+        tail_len = 0.78 if bird.id == "eagle" else 0.64
+        for side in (-1, 1):
+            lobe = make_swept_wing(
+                f"tail_lobe_{side}",
+                side=side,
+                span=tail_span,
+                root_chord=tail_len,
+                tip_chord=tail_len * 0.42,
+                sweep=0.38,
+                dihedral=0.03,
+                thickness=0.028,
+                color=back_col,
             )
-            shin.set_pos(side * 0.15, -0.05, 0.22)
-            shin.set_p(82)
-            shin.reparent_to(root)
+            lobe.set_pos(0.0, -0.80 * len_s - 0.18, 0.02)
+            lobe.reparent_to(tail_root)
 
-            # Mechanical claws gripping turntable
-            for toe_ang in (-26, 0, 26):
-                toe = make_box(f"toe_{side}_{toe_ang}", 0.032, 0.19, 0.028, dark_metal)
-                toe.set_pos(side * 0.15 + math.sin(math.radians(toe_ang)) * 0.06, 0.04, 0.02)
-                toe.set_h(toe_ang)
-                toe.reparent_to(root)
-            rear_claw = make_box(f"rear_claw_{side}", 0.032, 0.13, 0.028, dark_metal)
-            rear_claw.set_pos(side * 0.15, -0.10, 0.02)
-            rear_claw.reparent_to(root)
+    # 5. Authentic bent digitigrade bird legs (thigh -> backward hock joint -> tarsus -> tapered toes)
+    if perched:
+        legs_root = root.attach_new_node("bird_legs")
+        hip_x = 0.15 * rad_x
+        hock_y = -0.14
+        hock_z = leg_h * 0.38
+        foot_y = 0.05
+        for side in (-1, 1):
+            hip = (side * hip_x, 0.04, leg_h * 0.76)
+            hock = (side * hip_x * 0.92, hock_y, hock_z)
+            ankle = (side * hip_x * 0.92, foot_y, 0.03)
 
-    # Aerodynamic bomb pods mounted under belly
-    cols = min(bomb_count, 3)
-    for i in range(bomb_count):
-        row = i // 3
-        col_idx = i % 3
-        ox = (col_idx - (cols - 1) * 0.5) * 0.20
-        bomb_profile = [
-            (-0.22, 0.01, 0.0),
-            (-0.14, 0.068, 0.0),
-            (0.14, 0.068, 0.0),
-            (0.22, 0.01, 0.0),
-        ]
-        bomb = make_lathe(f"bomb_{i}", bomb_profile, (0.94, 0.24, 0.16, 1.0), segments=10)
-        bomb.set_pos(ox, 0.16 - row * 0.44, -0.34)
-        bomb.reparent_to(body)
+            thigh = _make_limb_segment(f"thigh_{side}", hip, hock, 0.068 * rad_x, 0.042, chest_col)
+            thigh.reparent_to(legs_root)
+
+            shin = _make_limb_segment(f"tarsus_{side}", hock, ankle, 0.032, 0.024, dark_metal)
+            shin.reparent_to(legs_root)
+
+            for toe_ang in (-28, 0, 28):
+                rad = math.radians(toe_ang)
+                tip = (
+                    ankle[0] + math.sin(rad) * 0.16,
+                    ankle[1] + math.cos(rad) * 0.17,
+                    0.015,
+                )
+                toe = _make_limb_segment(f"toe_{side}_{toe_ang}", ankle, tip, 0.020, 0.008, dark_metal)
+                toe.reparent_to(legs_root)
+            rear_tip = (ankle[0], ankle[1] - 0.12, 0.015)
+            rear = _make_limb_segment(f"rear_toe_{side}", ankle, rear_tip, 0.020, 0.007, dark_metal)
+            rear.reparent_to(legs_root)
 
     return root
+
+
+def animate_bird_wing_flap(bird_np: NodePath, t_sec: float, spread: float = 1.0, flap_hz: float = 4.2) -> None:
+    """Unfold wings and drive rhythmic flapping animation during launch and flight."""
+    if bird_np.is_empty():
+        return
+
+    flight_mesh = bird_np.get_python_tag("flight_mesh")
+    perched_mesh = bird_np.get_python_tag("perched_mesh")
+    if flight_mesh is not None:
+        if spread > 0.06:
+            if perched_mesh is not None and not perched_mesh.is_empty():
+                perched_mesh.hide()
+            flight_mesh.show()
+            phase = t_sec * flap_hz * math.tau
+            # Organic two-joint avian flapping: shoulder sweep/roll + elbow wrist lag
+            sh_flap = math.sin(phase) * 34.0 * spread
+            sh_sweep = math.cos(phase) * 9.0 * spread
+            el_lag = math.sin(phase - 0.85) * 24.0 * spread
+            flight_mesh.set_z((0.68 if perched_mesh is not None else 0.0) + math.sin(phase - 0.7) * 0.08 * spread)
+            for side, sfx in ((-1, "L"), (1, "R")):
+                sh = flight_mesh.find(f"**/wing_pivot_{sfx}")
+                if not sh.is_empty():
+                    sh.set_r(-side * sh_flap)
+                    sh.set_h(side * sh_sweep)
+                el = flight_mesh.find(f"**/elbow_pivot_{sfx}")
+                if not el.is_empty():
+                    el.set_r(-side * el_lag)
+        else:
+            if perched_mesh is not None and not perched_mesh.is_empty():
+                perched_mesh.show()
+                flight_mesh.hide()
+            else:
+                flight_mesh.show()
+        return
+
+    folded = bird_np.find("**/folded_wings")
+    flight = bird_np.find("**/flight_wings")
+    legs = bird_np.find("**/bird_legs")
+    body = bird_np.find("**/bird_body")
+
+    if spread > 0.06:
+        if not folded.is_empty():
+            folded.hide()
+        if not flight.is_empty():
+            flight.show()
+        if not legs.is_empty():
+            legs.hide()
+        if not body.is_empty():
+            # Tuck smoothly into horizontal streamlined posture during airborne launch
+            body.set_p(max(0.0, 22.0 * (1.0 - min(1.0, spread * 1.4))))
+
+        phase = t_sec * flap_hz * math.tau
+        flap_deg = math.sin(phase) * 34.0 * spread
+        sweep_deg = math.cos(phase) * 9.0 * spread
+        if not body.is_empty():
+            body.set_z(0.68 * (1.0 - min(1.0, spread)) + math.sin(phase - 0.8) * 0.09 * spread)
+        for side in (-1, 1):
+            piv = bird_np.find(f"**/wing_pivot_{side}")
+            if not piv.is_empty():
+                piv.set_r(side * flap_deg)
+                piv.set_h(side * sweep_deg)
+                piv.set_scale(max(0.25, spread), 1.0, 1.0)
+    else:
+        if not folded.is_empty():
+            folded.show()
+        if not flight.is_empty():
+            flight.hide()
+        if not legs.is_empty():
+            legs.show()
 
 
 def build_cockpit_bird_frame(bird: BirdSpec) -> NodePath:
@@ -480,111 +867,184 @@ def build_cockpit_bird_frame(bird: BirdSpec) -> NodePath:
 # Sleek 3D Passenger Airliner
 # ----------------------------------------------------------------------
 def build_passenger_plane(size: PlaneSizeSpec) -> NodePath:
-    """Build a detailed, curved 3D passenger airliner with clearly defined hit zones."""
+    """Build a realistic PA-320L-style passenger airliner (Blender .glb preferred with wake vortices)."""
     root = NodePath(f"plane_{size.id}")
     s = size.scale
 
-    white = (0.94, 0.95, 0.98, 1.0)
-    belly = (0.74, 0.78, 0.84, 1.0)
-    stripe = (0.14, 0.42, 0.82, 1.0)
-    wing_col = (0.82, 0.85, 0.90, 1.0)
-    nacelle_col = (0.30, 0.34, 0.40, 1.0)
-    intake_glow = (0.96, 0.48, 0.16, 1.0)
+    glb_name = "airliner_quad.glb" if size.id in ("wide", "jumbo") else "airliner_twin.glb"
+    glb_np = _load_blender_glb(glb_name, as_actor=False)
+    if glb_np is not None:
+        glb_np.reparent_to(root)
+        glb_np.set_scale(s)
 
-    # Smooth cylindrical fuselage with aerodynamic nose & tail cone
+        wake = NodePath("wake_vortices")
+        ls = LineSegs("wake_rings")
+        ls.set_thickness(1.8)
+        ls.set_color(0.92, 0.96, 1.0, 0.34)
+        for sx in (-13.5 * s, 13.5 * s, -5.2 * s, 5.2 * s):
+            for k in range(6):
+                wy = -8.0 * s - k * 7.0 * s
+                rad = (0.75 + k * 0.45) * s
+                for seg in range(13):
+                    ang = (seg / 12.0) * math.tau
+                    px = sx + math.cos(ang) * rad
+                    pz = -0.3 * s + math.sin(ang) * rad
+                    if seg == 0:
+                        ls.move_to(px, wy, pz)
+                    else:
+                        ls.draw_to(px, wy, pz)
+        wake_np = wake.attach_new_node(ls.create())
+        wake_np.set_transparency(TransparencyAttrib.M_alpha)
+        wake.reparent_to(root)
+        return root
+
+    white = (0.94, 0.96, 0.99, 1.0)
+    belly = (0.76, 0.80, 0.86, 1.0)
+    navy = (0.10, 0.26, 0.56, 1.0)
+    stripe = (0.16, 0.48, 0.86, 1.0)
+    wing_col = (0.84, 0.87, 0.92, 1.0)
+    nacelle_col = (0.86, 0.89, 0.93, 1.0)
+    silver_lip = (0.76, 0.80, 0.86, 1.0)
+    dark_core = (0.10, 0.12, 0.16, 1.0)
+    glass_col = (0.08, 0.16, 0.26, 1.0)
+
+    # Smooth cylindrical fuselage with realistic uplifted tail cone & sleek nose
     fuse_profile = [
-        (-13.8 * s, 0.18 * s, 0.35 * s),
-        (-10.5 * s, 1.15 * s, 0.15 * s),
-        (-6.5 * s, 1.95 * s, 0.0),
-        (7.5 * s, 1.98 * s, 0.0),
-        (10.8 * s, 1.65 * s, -0.10 * s),
-        (12.6 * s, 1.05 * s, -0.25 * s),
-        (13.8 * s, 0.18 * s, -0.35 * s),
+        (-14.2 * s, 0.12 * s, 0.45 * s),
+        (-11.0 * s, 1.05 * s, 0.22 * s),
+        (-7.0 * s, 1.92 * s, 0.02 * s),
+        (7.4 * s, 1.98 * s, 0.0),
+        (10.6 * s, 1.68 * s, -0.12 * s),
+        (12.6 * s, 1.05 * s, -0.32 * s),
+        (14.0 * s, 0.16 * s, -0.48 * s),
     ]
-    fuselage = make_lathe("fuselage", fuse_profile, white, segments=20, scale_x=0.95, scale_z=1.06)
+    fuselage = make_lathe("fuselage", fuse_profile, white, segments=22, scale_x=0.95, scale_z=1.06)
     fuselage.reparent_to(root)
 
-    # Airline blue cheatline stripe along fuselage
+    # Curved sweeping airline livery stripe along fuselage
     cheatline = make_lathe(
         "cheatline",
-        [(-8.5 * s, 1.78 * s, 0.08 * s), (8.8 * s, 2.02 * s, 0.08 * s)],
+        [(-9.2 * s, 1.68 * s, 0.14 * s), (0.0, 2.01 * s, -0.04 * s), (9.6 * s, 1.88 * s, 0.02 * s)],
         stripe,
         segments=20,
         scale_x=1.0,
-        scale_z=0.35,
+        scale_z=0.22,
     )
     cheatline.reparent_to(root)
 
-    # Curved cockpit windshield wrap (WINDSHIELD hit target!)
+    # 4-pane dark glass cockpit windshield wrap
     windshield = make_lathe(
         "cockpit_windshield",
-        [(10.2 * s, 1.72 * s, 0.65 * s), (11.7 * s, 1.38 * s, 0.55 * s)],
-        (0.08, 0.58, 0.88, 1.0),
-        segments=16,
-        scale_x=1.02,
-        scale_z=0.55,
+        [(10.4 * s, 1.70 * s, 0.58 * s), (11.8 * s, 1.38 * s, 0.46 * s)],
+        glass_col,
+        segments=18,
+        scale_x=1.01,
+        scale_z=0.52,
     )
     windshield.reparent_to(root)
 
-    # Swept airfoil main wings + winglets + navigation strobes + turbofan nacelles
+    # Row of passenger cabin windows along both left and right sides
+    for side in (-1, 1):
+        for w_i in range(15):
+            wy = (-6.2 + w_i * 1.05) * s
+            win = make_box(f"win_{side}_{w_i}", 0.12 * s, 0.44 * s, 0.52 * s, glass_col)
+            win.set_pos(side * 1.84 * s, wy, 0.48 * s)
+            win.reparent_to(root)
+
+    # Swept airfoil main wings + sculpted blended winglets + turbofan engines w/ radial blades
     for side in (-1, 1):
         wing = make_swept_wing(
             f"main_wing_{side}",
             side=side,
-            span=13.2 * s,
-            root_chord=6.4 * s,
-            tip_chord=1.8 * s,
-            sweep=5.2 * s,
-            dihedral=0.95 * s,
-            thickness=0.72 * s,
+            span=13.4 * s,
+            root_chord=6.2 * s,
+            tip_chord=1.7 * s,
+            sweep=5.4 * s,
+            dihedral=1.05 * s,
+            thickness=0.68 * s,
             color=wing_col,
         )
         wing.set_pos(side * 1.4 * s, 0.5 * s, -0.45 * s)
         wing.reparent_to(root)
 
-        # Blended winglet
-        winglet = make_box(f"winglet_{side}", 0.25 * s, 1.5 * s, 1.6 * s, stripe)
-        winglet.set_pos(side * 14.5 * s, -3.5 * s, 1.15 * s)
-        winglet.set_r(side * -14)
+        # Swept blended winglet
+        winglet = make_swept_wing(
+            f"winglet_{side}",
+            side=side,
+            span=1.6 * s,
+            root_chord=1.55 * s,
+            tip_chord=0.65 * s,
+            sweep=0.95 * s,
+            dihedral=0.0,
+            thickness=0.18 * s,
+            color=navy,
+        )
+        winglet.set_pos(side * 14.6 * s, -3.9 * s, 0.62 * s)
+        winglet.set_r(-side * 72)
         winglet.reparent_to(root)
 
-        # Wingtip navigation light (Left=Red, Right=Green)
+        # Wingtip navigation strobe light (Left=Red, Right=Green)
         tip_col = (0.98, 0.20, 0.20, 1.0) if side == -1 else (0.18, 0.96, 0.34, 1.0)
-        tip_light = make_box(f"tip_light_{side}", 0.65 * s, 0.85 * s, 0.45 * s, tip_col)
-        tip_light.set_pos(side * 14.5 * s, -3.5 * s, 0.45 * s)
+        tip_light = make_box(f"tip_light_{side}", 0.45 * s, 0.65 * s, 0.35 * s, tip_col)
+        tip_light.set_pos(side * 14.7 * s, -3.9 * s, 0.60 * s)
         tip_light.reparent_to(root)
 
-        # Inboard & optional outboard cylindrical turbofan engines
+        # Inboard & optional outboard turbofan engines with polished silver lip + dark fan blades
         eng_positions = [(5.2 * s, 0.6 * s, -1.45 * s, 1.0)]
         if size.id in ("wide", "jumbo"):
             eng_positions.append((9.6 * s, -1.3 * s, -1.15 * s, 0.86))
 
         for idx_e, (ex, ey, ez, es) in enumerate(eng_positions):
-            er = 0.92 * s * es
+            er = 0.96 * s * es
+            # Engine mounting pylon
+            pylon = make_box(f"pylon_{side}_{idx_e}", 0.38 * s * es, 2.6 * s * es, 1.1 * s * es, belly)
+            pylon.set_pos(side * ex, ey - 0.1 * s * es, ez + 0.85 * s * es)
+            pylon.reparent_to(root)
+
             nacelle = make_lathe(
                 f"eng_{side}_{idx_e}",
-                [(-1.9 * s * es, er * 0.72, 0.0), (0.0, er, 0.0), (1.8 * s * es, er * 0.96, 0.0)],
+                [(-1.95 * s * es, er * 0.68, 0.0), (0.0, er, 0.0), (1.75 * s * es, er * 0.96, 0.0)],
                 nacelle_col,
-                segments=14,
+                segments=16,
             )
             nacelle.set_pos(side * ex, ey, ez)
             nacelle.reparent_to(root)
 
-            # Glowing intake ring + nose spinner visible head-on
-            intake = make_lathe(
-                f"intake_{side}_{idx_e}",
-                [(1.72 * s * es, er * 0.85, 0.0), (1.92 * s * es, er * 0.45, 0.0)],
-                intake_glow,
-                segments=14,
+            # Metallic silver intake lip + dark fan core
+            lip = make_lathe(
+                f"lip_{side}_{idx_e}",
+                [(1.70 * s * es, er * 0.98, 0.0), (1.92 * s * es, er * 0.86, 0.0)],
+                silver_lip,
+                segments=16,
             )
-            intake.set_pos(side * ex, ey, ez)
-            intake.reparent_to(root)
+            lip.set_pos(side * ex, ey, ez)
+            lip.reparent_to(root)
+
+            fan_face = make_lathe(
+                f"fan_{side}_{idx_e}",
+                [(1.40 * s * es, er * 0.82, 0.0), (1.50 * s * es, 0.05 * s, 0.0)],
+                dark_core,
+                segments=16,
+            )
+            fan_face.set_pos(side * ex, ey, ez)
+            fan_face.reparent_to(root)
+
+            # Radial turbine fan blades + central spinner cone
+            blade_ls = LineSegs(f"blades_{side}_{idx_e}")
+            blade_ls.set_thickness(1.6)
+            blade_ls.set_color(0.72, 0.76, 0.82, 0.90)
+            for b_i in range(12):
+                ang = (b_i / 12.0) * math.tau
+                blade_ls.move_to(0.0, 1.56 * s * es, 0.0)
+                blade_ls.draw_to(math.cos(ang) * er * 0.80, 1.56 * s * es, math.sin(ang) * er * 0.80)
+            bnp = root.attach_new_node(blade_ls.create())
+            bnp.set_pos(side * ex, ey, ez)
 
             spinner = make_lathe(
                 f"spinner_{side}_{idx_e}",
-                [(1.85 * s * es, er * 0.28, 0.0), (2.35 * s * es, 0.03 * s, 0.0)],
+                [(1.52 * s * es, er * 0.26, 0.0), (2.08 * s * es, 0.02 * s, 0.0)],
                 white,
-                segments=10,
+                segments=12,
             )
             spinner.set_pos(side * ex, ey, ez)
             spinner.reparent_to(root)
@@ -598,16 +1058,26 @@ def build_passenger_plane(size: PlaneSizeSpec) -> NodePath:
             tip_chord=1.1 * s,
             sweep=1.8 * s,
             dihedral=0.25 * s,
-            thickness=0.30 * s,
+            thickness=0.28 * s,
             color=belly,
         )
         h_stab.set_pos(side * 0.4 * s, -11.4 * s, 0.55 * s)
         h_stab.reparent_to(root)
 
-    # Vertical tail fin (swept trapezoid)
-    v_tail = make_box("v_tail", 0.38 * s, 3.8 * s, 5.4 * s, stripe)
-    v_tail.set_pos(0, -11.4 * s, 3.2 * s)
-    v_tail.set_p(-22)
+    # Sculpted swept vertical tail fin in deep navy with white wing emblem
+    v_tail = make_swept_wing(
+        "v_tail",
+        side=1,
+        span=5.6 * s,
+        root_chord=4.6 * s,
+        tip_chord=1.8 * s,
+        sweep=2.8 * s,
+        dihedral=0.0,
+        thickness=0.34 * s,
+        color=navy,
+    )
+    v_tail.set_pos(0, -11.4 * s, 1.0 * s)
+    v_tail.set_r(-90)
     v_tail.reparent_to(root)
 
     # Wake turbulence vortex rings trailing behind wings/engines
@@ -636,129 +1106,260 @@ def build_passenger_plane(size: PlaneSizeSpec) -> NodePath:
 
 
 # ----------------------------------------------------------------------
-# Control Room (Starting Room with Operator, VR Goggles & Launch Bay)
+# Start Room / Hangar Bay (Circular Launch Tunnel, Drone Bays & Console)
 # ----------------------------------------------------------------------
-def build_control_room(bird: BirdSpec, bomb_count: int) -> tuple[NodePath, NodePath, NodePath]:
-    """Build the 3D Operator Control Room where the game starts.
+def _make_ring_arch(name: str, radius: float, thickness: float, depth: float, color, segments: int = 28) -> NodePath:
+    """Create an illuminated circular tunnel arch ring around the Y axis."""
+    return make_lathe(
+        name,
+        [(-depth * 0.5, radius, 0.0), (depth * 0.5, radius - thickness * 0.1, 0.0)],
+        color,
+        segments=segments,
+    )
 
-    Returns (room_root, goggle_head_np, room_bird_np).
-    """
+
+def build_control_room(bird: BirdSpec, bomb_count: int) -> tuple[NodePath, NodePath, NodePath]:
+    """Build the sci-fi Start Room / Hangar Bay (Blender .glb hangar + sky airliner + perched bird)."""
     room = NodePath("control_room")
 
-    floor_col = (0.14, 0.17, 0.21, 1.0)
-    wall_col = (0.19, 0.23, 0.29, 1.0)
-    trim_col = (0.28, 0.34, 0.42, 1.0)
-    desk_col = (0.12, 0.14, 0.18, 1.0)
+    hangar_glb = _load_blender_glb("hangar.glb", as_actor=False)
+    if hangar_glb is not None:
+        hangar_glb.reparent_to(room)
 
-    # Floor & Ceiling (room centered around x=0, y=0..10, z=0..4.5)
-    floor = make_box("room_floor", 12.0, 12.0, 0.2, floor_col)
-    floor.set_pos(0, 4.0, -0.1)
+        head_np = room.attach_new_node("operator_head")
+        head_np.set_pos(0.25, 3.15, 1.12)
+        head_np.set_h(-10)
+
+        for cx, cy, cz in ((-4.5, 40, 5.0), (3.5, 44, 5.8), (11, 38, 4.2)):
+            puff = make_lathe(
+                "room_sky_cloud",
+                [(-3.4, 0.04, 0.0), (-2.2, 1.4, 0.0), (0.0, 2.2, 0.0), (2.2, 1.4, 0.0), (3.4, 0.04, 0.0)],
+                (0.95, 0.97, 1.0, 0.92),
+                segments=12,
+                scale_x=1.5,
+                scale_z=0.55,
+            )
+            puff.set_pos(cx, cy, cz)
+            puff.reparent_to(room)
+
+        sky_plane = build_passenger_plane(
+            PlaneSizeSpec(
+                id="sky_bg",
+                name_jp="",
+                scale=0.18,
+                min_passengers=100,
+                max_passengers=100,
+                crash_threshold=100,
+                turbulence_strength=1.0,
+                score_multiplier=1.0,
+                speed=20.0,
+            )
+        )
+        sky_plane.reparent_to(room)
+        sky_plane.set_pos(1.6, 36.0, 3.6)
+        sky_plane.set_hpr(-54, 14, -18)
+
+        room_bird_np = build_mechanical_bird(bird, bomb_count, perched=True)
+        room_bird_np.reparent_to(room)
+        room_bird_np.set_pos(0.8, 6.2, 1.21)
+        room_bird_np.set_h(132)
+        room_bird_np.set_scale(1.12)
+        return room, head_np, room_bird_np
+
+    floor_col = (0.09, 0.12, 0.16, 1.0)
+    wall_col = (0.12, 0.15, 0.20, 1.0)
+    trim_col = (0.22, 0.27, 0.34, 1.0)
+    desk_col = (0.10, 0.12, 0.16, 1.0)
+    cyan_glow = (0.26, 0.90, 1.0, 1.0)
+    amber_glow = (0.98, 0.68, 0.24, 1.0)
+
+    # Hangar Deck Floor & Structural Ceiling
+    floor = make_box("room_floor", 18.0, 24.0, 0.2, floor_col)
+    floor.set_pos(0, 8.0, -0.1)
     floor.reparent_to(room)
 
-    # Floor grid lines for scale
     ls = LineSegs("floor_grid")
-    ls.set_color(0.24, 0.38, 0.48, 0.45)
-    for gx in range(-5, 6):
-        ls.move_to(gx, -1.5, 0.02)
-        ls.draw_to(gx, 9.5, 0.02)
-    for gy in range(-1, 10):
-        ls.move_to(-5.5, gy, 0.02)
-        ls.draw_to(5.5, gy, 0.02)
-    room.attach_new_node(ls.create())
+    ls.set_color(0.20, 0.42, 0.56, 0.42)
+    for gx in range(-8, 9, 2):
+        ls.move_to(gx, -2.0, 0.02)
+        ls.draw_to(gx, 18.0, 0.02)
+    for gy in range(-2, 19, 2):
+        ls.move_to(-8.0, gy, 0.02)
+        ls.draw_to(8.0, gy, 0.02)
+    room.attach_new_node(ls.create()).set_transparency(TransparencyAttrib.M_alpha)
 
-    ceiling = make_box("room_ceiling", 12.0, 12.0, 0.2, wall_col)
-    ceiling.set_pos(0, 4.0, 4.6)
+    ceiling = make_box("room_ceiling", 18.0, 18.0, 0.25, wall_col)
+    ceiling.set_pos(0, 6.0, 6.4)
     ceiling.reparent_to(room)
 
-    # Left, right, back walls
-    left_wall = make_box("left_wall", 0.25, 12.0, 4.8, wall_col)
-    left_wall.set_pos(-6.0, 4.0, 2.2)
-    left_wall.reparent_to(room)
+    for side in (-1, 1):
+        side_wall = make_box(f"wall_{side}", 0.3, 24.0, 6.6, wall_col)
+        side_wall.set_pos(side * 8.8, 8.0, 3.2)
+        side_wall.reparent_to(room)
+        # Industrial wall ribs & warm amber deck trim
+        for ry in range(0, 17, 4):
+            rib = make_box(f"rib_{side}_{ry}", 0.45, 0.45, 6.2, trim_col)
+            rib.set_pos(side * 8.5, ry, 3.1)
+            rib.reparent_to(room)
+        edge_light = make_box(f"amber_{side}", 0.12, 16.0, 0.08, amber_glow)
+        edge_light.set_pos(side * 8.4, 7.0, 0.06)
+        edge_light.reparent_to(room)
 
-    right_wall = make_box("right_wall", 0.25, 12.0, 4.8, wall_col)
-    right_wall.set_pos(6.0, 4.0, 2.2)
-    right_wall.reparent_to(room)
+    # Overhead ceiling light panels
+    for ly in (1.5, 4.5, 7.5):
+        for lx in (-3.2, 3.2):
+            bar = make_box(f"ceil_lt_{lx}_{ly}", 2.2, 0.35, 0.08, (0.82, 0.96, 1.0, 1.0))
+            bar.set_pos(lx, ly, 6.22)
+            bar.reparent_to(room)
 
-    back_wall = make_box("back_wall", 12.0, 0.25, 4.8, wall_col)
-    back_wall.set_pos(0, -2.0, 2.2)
-    back_wall.reparent_to(room)
+    # Circular Illuminated Launch Tunnel ahead (y = 10.5 .. 18.5) looking out to sky!
+    tunnel_cx, tunnel_cz = 0.8, 2.7
+    for idx_r, ty in enumerate((10.5, 12.3, 14.1, 15.9, 17.7)):
+        rad = 3.85 - idx_r * 0.08
+        # Outer dark structural tunnel frame ring (LineSegs ring + glowing inner cyan LEDs)
+        t_ls = LineSegs(f"tunnel_ring_{idx_r}")
+        t_ls.set_thickness(4.0)
+        t_ls.set_color(0.16, 0.20, 0.26, 1.0)
+        l_ls = LineSegs(f"tunnel_led_{idx_r}")
+        l_ls.set_thickness(2.4)
+        l_ls.set_color(0.45, 0.95, 1.0, 0.96)
+        for seg in range(37):
+            a = (seg / 36.0) * math.tau
+            px = tunnel_cx + math.cos(a) * rad
+            pz = tunnel_cz + math.sin(a) * rad
+            lx = tunnel_cx + math.cos(a) * (rad - 0.14)
+            lz = tunnel_cz + math.sin(a) * (rad - 0.14)
+            if seg == 0:
+                t_ls.move_to(px, ty, pz)
+                l_ls.move_to(lx, ty, lz)
+            else:
+                t_ls.draw_to(px, ty, pz)
+                l_ls.draw_to(lx, ty, lz)
+        room.attach_new_node(t_ls.create())
+        room.attach_new_node(l_ls.create())
 
-    # Front wall with large open launch bay window looking out to the sky!
-    front_sill = make_box("front_sill", 12.0, 0.3, 1.1, trim_col)
-    front_sill.set_pos(0, 9.8, 0.55)
-    front_sill.reparent_to(room)
+    # Long illuminated catapult runway stretching from turntable straight out through tunnel
+    runway = make_box("catapult_runway", 1.8, 13.5, 0.18, trim_col)
+    runway.set_pos(0.8, 12.2, 0.92)
+    runway.reparent_to(room)
+    for side in (-1, 1):
+        rail_led = make_box(f"runway_led_{side}", 0.08, 13.5, 0.06, cyan_glow)
+        rail_led.set_pos(0.8 + side * 0.72, 12.2, 1.03)
+        rail_led.reparent_to(room)
 
-    front_top = make_box("front_top", 12.0, 0.3, 1.0, trim_col)
-    front_top.set_pos(0, 9.8, 4.1)
-    front_top.reparent_to(room)
+    # Left Wall: 3 Illuminated Drone Display Alcoves ("HANGAR A") showcasing all 3 birds!
+    from game_logic import BIRD_SPECS
+    for b_idx, b_spec in enumerate(BIRD_SPECS):
+        ay = 4.2 + b_idx * 2.4
+        alcove = make_box(f"alcove_{b_idx}", 1.3, 1.9, 2.6, (0.08, 0.12, 0.18, 1.0))
+        alcove.set_pos(-7.8, ay, 1.4)
+        alcove.reparent_to(room)
+        alc_led = make_box(f"alc_led_{b_idx}", 1.2, 1.7, 0.12, cyan_glow)
+        alc_led.set_pos(-7.6, ay, 0.55)
+        alc_led.reparent_to(room)
+        mini = build_mechanical_bird(b_spec, 0, perched=True)
+        mini.reparent_to(room)
+        mini.set_pos(-7.5, ay, 0.62)
+        mini.set_h(-68)
+        mini.set_scale(0.68)
 
-    for px in (-4.8, 4.8):
-        pillar = make_box("front_pillar", 2.4, 0.3, 3.0, wall_col)
-        pillar.set_pos(px, 9.8, 2.3)
-        pillar.reparent_to(room)
+    # Left-upper translucent hologram display screen ("BS-01")
+    holo = make_box("holo_screen", 0.08, 3.2, 1.9, (0.08, 0.36, 0.58, 0.62))
+    holo.set_pos(-5.6, 8.2, 3.6)
+    holo.set_h(-26)
+    holo.set_transparency(TransparencyAttrib.M_alpha)
+    holo.reparent_to(room)
 
-    # Glowing overhead light strips
-    for ly in (1.5, 5.5):
-        light_bar = make_box("ceiling_light", 4.6, 0.25, 0.08, (0.75, 0.94, 1.0, 1.0))
-        light_bar.set_pos(0, ly, 4.46)
-        light_bar.reparent_to(room)
+    # Right Wall: Hanging Deep-Navy "BIRD STRIKER" Banner with White Bird Emblem
+    banner = make_box("right_banner", 0.10, 2.2, 3.8, (0.08, 0.16, 0.32, 1.0))
+    banner.set_pos(6.8, 9.2, 3.6)
+    banner.set_h(16)
+    banner.reparent_to(room)
+    b_ls = LineSegs("banner_emblem")
+    b_ls.set_thickness(2.4)
+    b_ls.set_color(0.92, 0.96, 1.0, 0.95)
+    b_ls.move_to(-0.08, -0.75, 0.35)
+    b_ls.draw_to(-0.08, 0.0, -0.15)
+    b_ls.draw_to(-0.08, 0.75, 0.35)
+    b_ls.move_to(-0.08, -0.45, 0.05)
+    b_ls.draw_to(-0.08, 0.0, 0.45)
+    b_ls.draw_to(-0.08, 0.45, 0.05)
+    banner.attach_new_node(b_ls.create())
 
-    # Operator Console & VR Goggle Headset resting cleanly on left side desk
-    desk = make_box("desk", 2.8, 1.1, 0.12, desk_col)
-    desk.set_pos(-1.8, 4.4, 0.95)
-    desk.set_h(-18)
+    # Foreground Operator Command Station (circular glowing floor ring + chair + 3 monitors + VR goggles)
+    chair_ring = make_lathe(
+        "chair_floor_ring",
+        [(0.02, 1.45, 0.0), (0.05, 1.38, 0.0)],
+        cyan_glow,
+        segments=28,
+    )
+    chair_ring.set_pos(-0.3, 2.2, 0.02)
+    chair_ring.set_p(90)
+    chair_ring.reparent_to(room)
+
+    chair_base = make_box("op_chair_seat", 0.75, 0.70, 0.14, desk_col)
+    chair_base.set_pos(-0.3, 2.1, 0.62)
+    chair_base.reparent_to(room)
+    chair_back = make_box("op_chair_back", 0.70, 0.16, 1.05, (0.14, 0.17, 0.22, 1.0))
+    chair_back.set_pos(-0.3, 1.80, 1.15)
+    chair_back.reparent_to(room)
+
+    desk = make_box("command_desk", 3.4, 1.0, 0.14, desk_col)
+    desk.set_pos(-0.2, 3.25, 0.92)
     desk.reparent_to(room)
-    for lx in (-2.8, -0.8):
-        leg = make_box("desk_leg", 0.12, 0.9, 0.95, trim_col)
-        leg.set_pos(lx, 4.4, 0.47)
-        leg.reparent_to(room)
 
-    for mx, mh in ((-2.35, -8), (-1.25, -34)):
-        mon = make_box("monitor", 0.92, 0.06, 0.56, (0.05, 0.22, 0.36, 1.0))
-        mon.set_pos(mx, 4.82, 1.40)
+    # 3 Curved Telemetry Monitors on Command Desk
+    for mx, mh in ((-1.35, 22), (-0.20, 0), (0.95, -22)):
+        mon = make_box("monitor", 1.02, 0.06, 0.62, (0.04, 0.18, 0.32, 1.0))
+        mon.set_pos(mx, 3.55, 1.36)
         mon.set_h(mh)
         mon.reparent_to(room)
-        mon_trim = make_box("mon_trim", 0.96, 0.04, 0.60, (0.20, 0.78, 0.96, 1.0))
-        mon_trim.set_pos(mx, 4.83, 1.40)
+        mon_trim = make_box("mon_trim", 1.06, 0.04, 0.66, cyan_glow)
+        mon_trim.set_pos(mx, 3.56, 1.36)
         mon_trim.set_h(mh)
         mon_trim.reparent_to(room)
         m_ls = LineSegs("mon_grid")
-        m_ls.set_color(0.32, 0.96, 1.0, 0.9)
-        for gz in (-0.16, 0.0, 0.16):
-            m_ls.move_to(-0.38, -0.04, gz)
-            m_ls.draw_to(0.38, -0.04, gz)
-        for gx in (-0.24, 0.0, 0.24):
-            m_ls.move_to(gx, -0.04, -0.20)
-            m_ls.draw_to(gx, -0.04, 0.20)
-        m_np = mon.attach_new_node(m_ls.create())
-        m_np.set_transparency(TransparencyAttrib.M_alpha)
+        m_ls.set_color(0.35, 0.96, 1.0, 0.92)
+        for gz in (-0.18, 0.0, 0.18):
+            m_ls.move_to(-0.42, -0.04, gz)
+            m_ls.draw_to(0.42, -0.04, gz)
+        for gx in (-0.26, 0.0, 0.26):
+            m_ls.move_to(gx, -0.04, -0.22)
+            m_ls.draw_to(gx, -0.04, 0.22)
+        mon.attach_new_node(m_ls.create())
 
-    # Distant city skyline & clouds visible outside the Control Room launch window!
-    sky_rng = random.Random(77)
-    for bx in range(-28, 32, 4):
-        bh = sky_rng.uniform(4.0, 14.0)
-        b_col = (0.18, 0.28, 0.42, 1.0)
-        bldg = make_box("skyline_bldg", 2.8, 2.8, bh, b_col)
-        bldg.set_pos(bx, 34.0 + sky_rng.uniform(0, 10), -4.0 + bh * 0.5)
-        bldg.reparent_to(room)
-    for cx, cy, cz in ((-10, 32, 6.2), (8, 36, 7.5), (18, 30, 5.2)):
+    # VR Goggle Headset resting cleanly on center-right of command desk
+    head_np = room.attach_new_node("operator_head")
+    head_np.set_pos(0.25, 3.15, 1.12)
+    head_np.set_h(-10)
+    vr_strap = make_box("vr_strap", 0.30, 0.26, 0.05, (0.10, 0.12, 0.16, 1.0))
+    vr_strap.set_pos(0, 0.0, 0.02)
+    vr_strap.reparent_to(head_np)
+    vr_visor = make_box("vr_visor", 0.32, 0.16, 0.14, (0.12, 0.15, 0.20, 1.0))
+    vr_visor.set_pos(0, 0.10, 0.02)
+    vr_visor.reparent_to(head_np)
+    vr_lens = make_box("vr_lens_glow", 0.28, 0.04, 0.06, cyan_glow)
+    vr_lens.set_pos(0, 0.18, 0.02)
+    vr_lens.reparent_to(head_np)
+
+    # Distant clouds & passenger airliner visible through the circular launch tunnel!
+    for cx, cy, cz in ((-4.5, 40, 5.0), (3.5, 44, 5.8), (11, 38, 4.2)):
         puff = make_lathe(
             "room_sky_cloud",
-            [(-3.0, 0.4, 0.0), (0.0, 2.2, 0.0), (3.0, 0.4, 0.0)],
-            (0.92, 0.96, 1.0, 0.9),
-            segments=10,
-            scale_x=1.6,
+            [(-3.4, 0.04, 0.0), (-2.2, 1.4, 0.0), (0.0, 2.2, 0.0), (2.2, 1.4, 0.0), (3.4, 0.04, 0.0)],
+            (0.95, 0.97, 1.0, 0.92),
+            segments=12,
+            scale_x=1.5,
             scale_z=0.55,
         )
         puff.set_pos(cx, cy, cz)
         puff.reparent_to(room)
 
-    # Distant passenger airliner soaring across the sky outside the launch bay window!
     sky_plane = build_passenger_plane(
         PlaneSizeSpec(
             id="sky_bg",
             name_jp="",
-            scale=0.32,
+            scale=0.18,
             min_passengers=100,
             max_passengers=100,
             crash_threshold=100,
@@ -768,32 +1369,15 @@ def build_control_room(bird: BirdSpec, bomb_count: int) -> tuple[NodePath, NodeP
         )
     )
     sky_plane.reparent_to(room)
-    sky_plane.set_pos(-12.5, 29.0, 4.4)
-    sky_plane.set_hpr(-56, 12, -20)
+    sky_plane.set_pos(1.6, 36.0, 3.6)
+    sky_plane.set_hpr(-54, 14, -18)
 
-    # Sleek VR Goggle Headset resting on desk stand (no weird floating beige sphere!)
-    head_np = room.attach_new_node("operator_head")
-    head_np.set_pos(-1.8, 4.25, 1.24)
-    head_np.set_h(-18)
-    vr_stand = make_box("vr_stand", 0.16, 0.16, 0.22, trim_col)
-    vr_stand.set_pos(0, 0, -0.11)
-    vr_stand.reparent_to(head_np)
-    vr_strap = make_box("vr_strap", 0.30, 0.28, 0.05, (0.10, 0.12, 0.16, 1.0))
-    vr_strap.set_pos(0, 0.0, 0.02)
-    vr_strap.reparent_to(head_np)
-    vr_visor = make_box("vr_visor", 0.30, 0.16, 0.14, (0.12, 0.15, 0.20, 1.0))
-    vr_visor.set_pos(0, 0.10, 0.02)
-    vr_visor.reparent_to(head_np)
-    vr_lens = make_box("vr_lens_glow", 0.26, 0.04, 0.06, (0.28, 0.92, 1.0, 1.0))
-    vr_lens.set_pos(0, 0.18, 0.02)
-    vr_lens.reparent_to(head_np)
-
-    # Glowing Circular Cyber-Turntable Pedestal + Perched Mechanical Bird
+    # Glowing Circular Cyber-Turntable Pedestal + Perched Mechanical Bird in Center of Hangar
     ped_root = room.attach_new_node("turntable_pedestal")
-    ped_root.set_pos(1.15, 6.0, 1.15)
+    ped_root.set_pos(0.8, 6.2, 1.05)
     disc_base = make_lathe(
         "turntable_base",
-        [(-0.22, 1.48, 0.0), (0.0, 1.42, 0.0), (0.14, 1.24, 0.0), (0.16, 0.02, 0.0)],
+        [(-0.24, 1.65, 0.0), (0.0, 1.56, 0.0), (0.14, 1.38, 0.0), (0.16, 0.02, 0.0)],
         (0.14, 0.17, 0.22, 1.0),
         segments=32,
     )
@@ -802,8 +1386,8 @@ def build_control_room(bird: BirdSpec, bomb_count: int) -> tuple[NodePath, NodeP
 
     glow_ring = make_lathe(
         "turntable_glow",
-        [(0.06, 1.32, 0.0), (0.12, 1.30, 0.0)],
-        (0.24, 0.92, 1.0, 1.0),
+        [(0.06, 1.46, 0.0), (0.12, 1.44, 0.0)],
+        cyan_glow,
         segments=32,
     )
     glow_ring.set_p(90)
@@ -811,9 +1395,9 @@ def build_control_room(bird: BirdSpec, bomb_count: int) -> tuple[NodePath, NodeP
 
     room_bird_np = build_mechanical_bird(bird, bomb_count, perched=True)
     room_bird_np.reparent_to(room)
-    room_bird_np.set_pos(1.15, 6.0, 1.31)
-    room_bird_np.set_h(-42)
-    room_bird_np.set_scale(1.18)
+    room_bird_np.set_pos(0.8, 6.2, 1.21)
+    room_bird_np.set_h(132)
+    room_bird_np.set_scale(1.12)
 
     return room, head_np, room_bird_np
 

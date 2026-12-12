@@ -1,0 +1,497 @@
+"""Blender 5.3 GLB generator for PA-320L Airliners and Sci-Fi Hangar Start Room.
+
+Run via:
+    "C:/Program Files/Blender Foundation/Blender 5.3/blender.exe" --background --python tools/generate_blender_world_assets.py
+"""
+
+from __future__ import annotations
+
+import math
+import os
+
+import bpy
+import bmesh
+from mathutils import Euler, Matrix, Vector
+
+OUT_DIR = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "assets", "models")
+)
+
+
+def clear_scene():
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.ops.object.delete(use_global=False)
+    for col in (bpy.data.meshes, bpy.data.materials, bpy.data.armatures, bpy.data.actions):
+        for item in list(col):
+            if item.users == 0:
+                col.remove(item)
+
+
+def make_mat(
+    name: str,
+    rgba: tuple[float, float, float, float],
+    metallic: float = 0.25,
+    roughness: float = 0.35,
+    emission_rgba: tuple[float, float, float, float] | None = None,
+    emission_strength: float = 0.0,
+) -> bpy.types.Material:
+    mat = bpy.data.materials.new(name=name)
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    bsdf.inputs["Base Color"].default_value = rgba
+    bsdf.inputs["Metallic"].default_value = metallic
+    bsdf.inputs["Roughness"].default_value = roughness
+    if emission_rgba is not None and emission_strength > 0.0:
+        bsdf.inputs["Emission Color"].default_value = emission_rgba
+        bsdf.inputs["Emission Strength"].default_value = emission_strength
+    return mat
+
+
+def create_obj(name: str, bm: bmesh.types.BMesh, mats: list[bpy.types.Material], smooth: bool = True) -> bpy.types.Object:
+    mesh = bpy.data.meshes.new(name)
+    bm.normal_update()
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(obj)
+    for m in mats:
+        obj.data.materials.append(m)
+    if smooth:
+        for p in obj.data.polygons:
+            p.use_smooth = True
+    return obj
+
+
+def add_subsurf(obj: bpy.types.Object, levels: int = 2):
+    mod = obj.modifiers.new("Subsurf", "SUBSURF")
+    mod.levels = levels
+    mod.render_levels = levels
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    obj.select_set(False)
+
+
+def add_bevel(obj: bpy.types.Object, width: float = 0.04, segments: int = 2):
+    mod = obj.modifiers.new("Bevel", "BEVEL")
+    mod.width = width
+    mod.segments = segments
+    bpy.context.view_layer.objects.active = obj
+    obj.select_set(True)
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    obj.select_set(False)
+
+
+def build_lofted_tube(
+    bm: bmesh.types.BMesh,
+    rings: list[tuple[Vector, float, float]],
+    seg: int = 24,
+    cap_start: bool = True,
+    cap_end: bool = True,
+):
+    ring_verts = []
+    for c, rx, rz in rings:
+        rv = []
+        for j in range(seg):
+            a = (j / seg) * math.tau
+            rv.append(bm.verts.new(c + Vector((math.cos(a) * rx, 0.0, math.sin(a) * rz))))
+        ring_verts.append(rv)
+    for i in range(len(ring_verts) - 1):
+        r0, r1 = ring_verts[i], ring_verts[i + 1]
+        for j in range(seg):
+            jn = (j + 1) % seg
+            bm.faces.new((r0[j], r1[j], r1[jn], r0[jn]))
+    if cap_start:
+        bm.faces.new(list(reversed(ring_verts[0])))
+    if cap_end:
+        bm.faces.new(ring_verts[-1])
+
+
+def make_swept_surface(
+    name: str,
+    side: int,
+    root_pos: Vector,
+    span: float,
+    root_chord: float,
+    tip_chord: float,
+    sweep_y: float,
+    dihedral_z: float,
+    thickness: float,
+    mat: bpy.types.Material,
+    subsurf: int = 1,
+) -> bpy.types.Object:
+    """Create a realistic cambered airfoil wing/stabilizer/fin using multi-station bmesh."""
+    bm = bmesh.new()
+    stations = 5
+    ring_verts = []
+    for i in range(stations):
+        t = i / (stations - 1)
+        x = root_pos.x + side * span * t
+        y_center = root_pos.y - sweep_y * t
+        z_center = root_pos.z + dihedral_z * t
+        chord = root_chord + (tip_chord - root_chord) * t
+        th = thickness * (1.0 - 0.58 * t)
+        pts = [
+            Vector((x, y_center + chord * 0.50, z_center)),
+            Vector((x, y_center + chord * 0.16, z_center + th * 0.62)),
+            Vector((x, y_center - chord * 0.25, z_center + th * 0.42)),
+            Vector((x, y_center - chord * 0.50, z_center - th * 0.05)),
+            Vector((x, y_center - chord * 0.20, z_center - th * 0.34)),
+            Vector((x, y_center + chord * 0.20, z_center - th * 0.40)),
+        ]
+        ring_verts.append([bm.verts.new(p) for p in pts])
+
+    for i in range(stations - 1):
+        r0, r1 = ring_verts[i], ring_verts[i + 1]
+        n = len(r0)
+        for j in range(n):
+            jn = (j + 1) % n
+            if side > 0:
+                bm.faces.new((r0[j], r1[j], r1[jn], r0[jn]))
+            else:
+                bm.faces.new((r0[j], r0[jn], r1[jn], r1[j]))
+    bm.faces.new(list(reversed(ring_verts[0])) if side > 0 else ring_verts[0])
+    bm.faces.new(ring_verts[-1] if side > 0 else list(reversed(ring_verts[-1])))
+
+    obj = create_obj(name, bm, [mat], smooth=True)
+    if subsurf > 0:
+        add_subsurf(obj, levels=subsurf)
+    return obj
+
+
+def export_airliner(quad_engine: bool, out_path: str):
+    clear_scene()
+    white = make_mat("white", (0.94, 0.96, 0.99, 1.0), metallic=0.18, roughness=0.28)
+    belly = make_mat("belly", (0.76, 0.80, 0.86, 1.0), metallic=0.32, roughness=0.34)
+    navy = make_mat("navy", (0.08, 0.20, 0.48, 1.0), metallic=0.30, roughness=0.30)
+    stripe = make_mat("stripe", (0.14, 0.46, 0.86, 1.0), metallic=0.25, roughness=0.28)
+    silver = make_mat("silver", (0.82, 0.86, 0.90, 1.0), metallic=0.92, roughness=0.18)
+    wing_col = make_mat("wing_col", (0.86, 0.89, 0.94, 1.0), metallic=0.35, roughness=0.32)
+    glass = make_mat("glass", (0.04, 0.08, 0.14, 1.0), metallic=0.10, roughness=0.08)
+    dark_core = make_mat("dark_core", (0.08, 0.10, 0.14, 1.0), metallic=0.72, roughness=0.36)
+    red_led = make_mat("red_led", (1.0, 0.16, 0.16, 1.0), 0.0, 0.2, (1.0, 0.16, 0.16, 1.0), 3.0)
+    grn_led = make_mat("grn_led", (0.16, 1.0, 0.34, 1.0), 0.0, 0.2, (0.16, 1.0, 0.34, 1.0), 3.0)
+
+    # 1. Sleek PA-320L Fuselage (Subsurf smoothed with navy cheatline + cockpit window band)
+    bm = bmesh.new()
+    fuse_rings = [
+        (Vector((0, -14.2, 0.45)), 0.10, 0.10),
+        (Vector((0, -12.6, 0.36)), 0.58, 0.62),
+        (Vector((0, -10.2, 0.20)), 1.24, 1.32),
+        (Vector((0, -6.8, 0.02)), 1.88, 1.98),
+        (Vector((0, 0.0, 0.0)), 1.94, 2.04),
+        (Vector((0, 7.6, -0.02)), 1.92, 2.02),
+        (Vector((0, 10.4, -0.10)), 1.66, 1.72),
+        (Vector((0, 12.2, -0.26)), 1.12, 1.16),
+        (Vector((0, 13.5, -0.44)), 0.56, 0.54),
+        (Vector((0, 14.2, -0.52)), 0.12, 0.12),
+    ]
+    build_lofted_tube(bm, fuse_rings, seg=28)
+    bm.normal_update()
+    for f in bm.faces:
+        c = f.calc_center_median()
+        if 9.8 < c.y < 12.1 and c.z > 0.36 and abs(c.x) < 1.35:
+            f.material_index = 3  # Dark windshield wrap
+        elif -7.6 < c.y < 9.2 and -0.22 < c.z < 0.08 and abs(c.x) > 1.3:
+            f.material_index = 1  # Sweeping blue airline stripe
+        elif c.z < -0.95:
+            f.material_index = 2  # Lower belly grey
+        else:
+            f.material_index = 0
+    fuse_obj = create_obj("fuselage", bm, [white, stripe, belly, glass], smooth=True)
+    add_subsurf(fuse_obj, levels=1)
+
+    # Recessed passenger cabin windows on left and right sides
+    for side in (-1, 1):
+        for w_i in range(16):
+            wy = -6.6 + w_i * 0.98
+            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(side * 1.91, wy, 0.50))
+            win = bpy.context.active_object
+            win.scale = (0.10, 0.36, 0.44)
+            bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+            add_bevel(win, 0.03, 1)
+            win.data.materials.append(glass)
+
+        # Swept Main Wing + Blended Upturned Winglet + Wingtip Strobe
+        make_swept_surface(
+            f"main_wing_{side}",
+            side=side,
+            root_pos=Vector((side * 1.45, 0.5, -0.45)),
+            span=13.2,
+            root_chord=6.2,
+            tip_chord=1.7,
+            sweep_y=5.4,
+            dihedral_z=1.05,
+            thickness=0.68,
+            mat=wing_col,
+            subsurf=1,
+        )
+
+        # Upturned Blended Winglet (pointing UP along +Z!)
+        winglet = make_swept_surface(
+            f"winglet_{side}",
+            side=1,
+            root_pos=Vector((0, 0, 0)),
+            span=1.65,
+            root_chord=1.60,
+            tip_chord=0.68,
+            sweep_y=0.95,
+            dihedral_z=0.0,
+            thickness=0.16,
+            mat=navy,
+            subsurf=1,
+        )
+        # Rotate +X span upward around Y by -90 deg (with slight outward cant)
+        winglet.location = Vector((side * 14.55, -4.85, 0.60))
+        winglet.rotation_euler = Euler((0.0, math.radians(-78 if side > 0 else -102), 0.0), "XYZ")
+
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(side * 14.65, -4.85, 0.62))
+        strobe = bpy.context.active_object
+        strobe.scale = (0.34, 0.54, 0.24)
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        strobe.data.materials.append(red_led if side == -1 else grn_led)
+
+        # Swept Horizontal Tail Stabilizer
+        make_swept_surface(
+            f"h_stab_{side}",
+            side=side,
+            root_pos=Vector((side * 0.45, -11.4, 0.55)),
+            span=4.6,
+            root_chord=2.8,
+            tip_chord=1.1,
+            sweep_y=1.8,
+            dihedral_z=0.28,
+            thickness=0.26,
+            mat=belly,
+            subsurf=1,
+        )
+
+        # Twin or Quad High-Bypass Turbofans mounted cleanly UNDER wing
+        eng_list = [(5.2, 0.6, -1.48, 1.0)]
+        if quad_engine:
+            eng_list.append((9.6, -1.35, -1.16, 0.85))
+        for e_idx, (ex, ey, ez, es) in enumerate(eng_list):
+            er = 0.98 * es
+            # Aerodynamic Pylon strictly BELOW wing upper surface (z: -1.48 .. -0.35)
+            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(side * ex, ey - 0.1 * es, ez + 0.62 * es))
+            pyl = bpy.context.active_object
+            pyl.scale = (0.34 * es, 2.4 * es, 0.82 * es)
+            bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+            add_bevel(pyl, 0.05 * es, 2)
+            pyl.data.materials.append(belly)
+
+            # Subsurf nacelle cowling + polished silver intake lip
+            nbm = bmesh.new()
+            nrings = [
+                (Vector((side * ex, ey - 1.95 * es, ez)), er * 0.66, er * 0.66),
+                (Vector((side * ex, ey - 0.85 * es, ez)), er * 0.95, er * 0.95),
+                (Vector((side * ex, ey + 0.55 * es, ez)), er * 1.02, er * 1.02),
+                (Vector((side * ex, ey + 1.65 * es, ez)), er * 0.98, er * 0.98),
+                (Vector((side * ex, ey + 1.92 * es, ez)), er * 0.88, er * 0.88),
+            ]
+            build_lofted_tube(nbm, nrings, seg=22, cap_start=True, cap_end=False)
+            for f in nbm.faces:
+                f.material_index = 1 if f.calc_center_median().y > ey + 1.48 * es else 0
+            nac = create_obj(f"nacelle_{side}_{e_idx}", nbm, [wing_col, silver], smooth=True)
+            add_subsurf(nac, levels=1)
+
+            # Dark intake core + 16 radial turbine blades + nose spinner cone
+            bpy.ops.mesh.primitive_cylinder_add(
+                vertices=20,
+                radius=er * 0.84,
+                depth=0.45 * es,
+                location=(side * ex, ey + 1.40 * es, ez),
+            )
+            core = bpy.context.active_object
+            core.rotation_euler = Euler((math.radians(90), 0, 0), "XYZ")
+            core.data.materials.append(dark_core)
+
+            for b_i in range(16):
+                ang = (b_i / 16.0) * math.tau
+                bx = side * ex + math.cos(ang) * er * 0.44
+                bz = ez + math.sin(ang) * er * 0.44
+                bpy.ops.mesh.primitive_cube_add(size=1.0, location=(bx, ey + 1.58 * es, bz))
+                bl = bpy.context.active_object
+                bl.scale = (er * 0.64, 0.05 * es, 0.09 * es)
+                bl.rotation_euler = Euler((math.radians(24), ang, 0.0), "XYZ")
+                bl.data.materials.append(silver)
+
+            bpy.ops.mesh.primitive_cone_add(
+                vertices=16,
+                radius1=er * 0.28,
+                radius2=0.02 * es,
+                depth=0.58 * es,
+                location=(side * ex, ey + 1.76 * es, ez),
+            )
+            spin = bpy.context.active_object
+            spin.rotation_euler = Euler((math.radians(-90), 0, 0), "XYZ")
+            spin.data.materials.append(white)
+
+    # Tall Swept Vertical Tail Fin (+Z upward via -90° roll around Y!)
+    vtail = make_swept_surface(
+        "vertical_tail",
+        side=1,
+        root_pos=Vector((0, 0, 0)),
+        span=5.6,
+        root_chord=4.6,
+        tip_chord=1.8,
+        sweep_y=2.8,
+        dihedral_z=0.0,
+        thickness=0.34,
+        mat=navy,
+        subsurf=1,
+    )
+    vtail.location = Vector((0.0, -11.4, 1.0))
+    vtail.rotation_euler = Euler((0.0, math.radians(-90), 0.0), "XYZ")
+
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    bpy.ops.export_scene.gltf(filepath=out_path, export_format="GLB", export_yup=True)
+    print(f"Exported Blender Airliner GLB: {out_path}")
+
+
+def export_hangar(out_path: str):
+    """Build detailed sci-fi Start Room / Hangar Bay (turntable, circular tunnel, console, VR goggles)."""
+    clear_scene()
+    floor_m = make_mat("floor_m", (0.07, 0.09, 0.13, 1.0), metallic=0.45, roughness=0.40)
+    wall_m = make_mat("wall_m", (0.10, 0.13, 0.18, 1.0), metallic=0.50, roughness=0.45)
+    trim_m = make_mat("trim_m", (0.19, 0.24, 0.31, 1.0), metallic=0.65, roughness=0.32)
+    desk_m = make_mat("desk_m", (0.09, 0.11, 0.15, 1.0), metallic=0.55, roughness=0.35)
+    navy_m = make_mat("navy_m", (0.08, 0.18, 0.38, 1.0), metallic=0.25, roughness=0.45)
+    screen_m = make_mat("screen_m", (0.04, 0.22, 0.36, 1.0), 0.1, 0.15, (0.08, 0.46, 0.72, 1.0), 1.6)
+    cyan_em = make_mat("cyan_em", (0.24, 0.92, 1.0, 1.0), 0.0, 0.15, (0.24, 0.92, 1.0, 1.0), 3.4)
+    amber_em = make_mat("amber_em", (0.98, 0.68, 0.22, 1.0), 0.0, 0.20, (0.98, 0.68, 0.22, 1.0), 2.8)
+    white_em = make_mat("white_em", (0.92, 0.97, 1.0, 1.0), 0.0, 0.15, (0.92, 0.97, 1.0, 1.0), 2.8)
+
+    def add_box(name, loc, scale, mat, rot_deg=(0, 0, 0), bevel=0.0):
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=loc)
+        o = bpy.context.active_object
+        o.name = name
+        o.scale = scale
+        o.rotation_euler = Euler([math.radians(a) for a in rot_deg], "XYZ")
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        if bevel > 0.0:
+            add_bevel(o, bevel, 2)
+        o.data.materials.append(mat)
+        return o
+
+    # 1. Deck Floor, Walls & Ribbed Ceiling Trusses (open cleanly from y=10.5 tunnel onward!)
+    add_box("floor", (0, 8.0, -0.12), (18.4, 24.0, 0.24), floor_m)
+    add_box("ceiling", (0, 5.5, 6.45), (18.4, 15.0, 0.30), wall_m)
+    for gx in range(-8, 9, 2):
+        add_box(f"grid_x_{gx}", (gx, 8.0, 0.005), (0.04, 20.0, 0.01), trim_m)
+    for gy in range(-2, 19, 2):
+        add_box(f"grid_y_{gy}", (0.0, gy, 0.005), (16.0, 0.04, 0.01), trim_m)
+
+    for side in (-1, 1):
+        add_box(f"wall_{side}", (side * 8.8, 8.0, 3.2), (0.35, 24.0, 6.6), wall_m)
+        for ry in range(0, 17, 4):
+            add_box(f"rib_{side}_{ry}", (side * 8.45, ry, 3.2), (0.55, 0.50, 6.4), trim_m, bevel=0.05)
+        add_box(f"amber_strip_{side}", (side * 8.30, 7.0, 0.05), (0.10, 16.0, 0.06), amber_em)
+
+    for ly in (1.5, 4.5, 7.5):
+        for lx in (-3.2, 3.2):
+            add_box(f"ceil_lt_{lx}_{ly}", (lx, ly, 6.26), (2.2, 0.38, 0.08), white_em, bevel=0.02)
+
+    # 2. Solid 3D Circular Illuminated Launch Tunnel Rings (y=10.5 .. 17.7, center=(0.8, y, 2.7))
+    t_cx, t_cz = 0.8, 2.7
+    for idx_r, ty in enumerate((10.5, 12.3, 14.1, 15.9, 17.7)):
+        rad = 3.85 - idx_r * 0.07
+        bpy.ops.mesh.primitive_torus_add(
+            major_segments=44,
+            minor_segments=12,
+            major_radius=rad,
+            minor_radius=0.18,
+            location=(t_cx, ty, t_cz),
+        )
+        arch = bpy.context.active_object
+        arch.name = f"tunnel_arch_{idx_r}"
+        arch.rotation_euler = Euler((math.radians(90), 0, 0), "XYZ")
+        arch.data.materials.append(trim_m)
+        for p in arch.data.polygons:
+            p.use_smooth = True
+
+        # 8 glowing cyan arc light segments inside each circular arch!
+        for k in range(8):
+            ang = math.radians(k * 45.0 + 22.5)
+            lx = t_cx + math.cos(ang) * (rad - 0.16)
+            lz = t_cz + math.sin(ang) * (rad - 0.16)
+            add_box(
+                f"tunnel_led_{idx_r}_{k}",
+                (lx, ty, lz),
+                (0.10, 0.24, 0.95),
+                cyan_em,
+                rot_deg=(0, math.degrees(-ang), 0),
+                bevel=0.02,
+            )
+
+    # 3. Catapult Launch Runway & Glowing Cyber Turntable Pedestal (center=(0.8, 6.2, top Z=1.21))
+    add_box("catapult_runway", (0.8, 12.4, 0.92), (1.75, 12.8, 0.26), trim_m, rot_deg=(4.0, 0, 0), bevel=0.04)
+    for sx in (-0.82, 0.82):
+        add_box(f"runway_rail_{sx}", (0.8 + sx, 12.4, 1.07), (0.09, 12.8, 0.06), cyan_em, rot_deg=(4.0, 0, 0))
+
+    # Multi-tier Turntable Dais matching exact bird perch height Z = 1.21
+    bpy.ops.mesh.primitive_cylinder_add(vertices=36, radius=1.65, depth=0.22, location=(0.8, 6.2, 0.96))
+    t_base = bpy.context.active_object
+    t_base.data.materials.append(desk_m)
+    add_bevel(t_base, 0.04, 2)
+
+    bpy.ops.mesh.primitive_cylinder_add(vertices=36, radius=1.42, depth=0.14, location=(0.8, 6.2, 1.14))
+    t_top = bpy.context.active_object
+    t_top.data.materials.append(trim_m)
+    add_bevel(t_top, 0.03, 2)
+
+    bpy.ops.mesh.primitive_torus_add(
+        major_segments=40, minor_segments=10, major_radius=1.45, minor_radius=0.035, location=(0.8, 6.2, 1.19)
+    )
+    t_glow = bpy.context.active_object
+    t_glow.data.materials.append(cyan_em)
+
+    # 4. Left Side Framed Drone Display Bays + Hologram Spec Board
+    for idx_b, by in enumerate((4.6, 7.6, 10.6)):
+        add_box(f"bay_podium_{idx_b}", (-6.8, by, 0.35), (1.9, 2.2, 0.70), desk_m, bevel=0.05)
+        add_box(f"bay_glow_{idx_b}", (-6.8, by, 0.72), (1.6, 1.9, 0.04), cyan_em)
+        add_box(f"bay_frame_{idx_b}", (-7.6, by, 2.1), (0.18, 2.2, 2.8), trim_m, bevel=0.03)
+    add_box("holo_screen", (-6.2, 7.8, 4.1), (0.08, 3.4, 1.85), screen_m, rot_deg=(0, 0, -18), bevel=0.03)
+    add_box("holo_border", (-6.18, 7.8, 4.1), (0.04, 3.48, 1.92), cyan_em, rot_deg=(0, 0, -18))
+
+    # 5. Right Side Navy Banner
+    add_box("right_banner", (6.8, 9.2, 3.7), (0.08, 2.2, 3.8), navy_m, rot_deg=(0, 0, 16))
+    add_box("banner_trim", (6.74, 9.2, 3.7), (0.03, 1.9, 0.06), cyan_em, rot_deg=(0, 0, 16))
+
+    # 6. Foreground Operator Station: Glowing Floor Pad, Chair (shifted slightly left), Desk, 3 Monitors & VR Goggles
+    bpy.ops.mesh.primitive_torus_add(
+        major_segments=36, minor_segments=10, major_radius=1.30, minor_radius=0.036, location=(-0.82, 2.15, 0.04)
+    )
+    bpy.context.active_object.data.materials.append(cyan_em)
+
+    add_box("chair_pedestal", (-0.88, 2.05, 0.30), (0.42, 0.42, 0.52), trim_m, rot_deg=(0, 0, -14), bevel=0.03)
+    add_box("chair_seat", (-0.88, 2.05, 0.60), (0.72, 0.66, 0.13), desk_m, rot_deg=(0, 0, -14), bevel=0.05)
+    add_box("chair_back", (-0.94, 1.74, 1.12), (0.64, 0.15, 1.00), desk_m, rot_deg=(-8, 0, -14), bevel=0.05)
+    add_box("chair_headrest", (-0.96, 1.68, 1.70), (0.36, 0.14, 0.22), trim_m, rot_deg=(0, 0, -14), bevel=0.04)
+    for sx in (-0.38, 0.38):
+        add_box(f"armrest_{sx}", (-0.88 + sx, 2.06, 0.82), (0.09, 0.48, 0.05), trim_m, rot_deg=(0, 0, -14), bevel=0.02)
+
+    add_box("command_desk", (-0.1, 3.25, 0.80), (3.6, 1.02, 0.12), desk_m, bevel=0.04)
+    for mx, mh in ((-1.36, 22), (-0.20, 0), (0.96, -22)):
+        add_box(f"mon_bezel_{mx}", (mx, 3.58, 1.22), (1.04, 0.06, 0.62), trim_m, rot_deg=(0, 0, mh), bevel=0.02)
+        add_box(f"mon_scr_{mx}", (mx, 3.55, 1.22), (0.96, 0.04, 0.54), screen_m, rot_deg=(0, 0, mh))
+
+    # Detailed Sculpted VR Goggle Headset prominently visible on desk right-center
+    vr_pos = Vector((0.68, 3.04, 0.98))
+    add_box("vr_body", tuple(vr_pos + Vector((0, 0.07, 0))), (0.32, 0.16, 0.14), desk_m, rot_deg=(0, 0, -24), bevel=0.03)
+    add_box("vr_visor", tuple(vr_pos + Vector((0.05, 0.14, 0))), (0.28, 0.04, 0.07), cyan_em, rot_deg=(0, 0, -24), bevel=0.01)
+    add_box("vr_strap", tuple(vr_pos + Vector((-0.03, -0.02, 0.01))), (0.29, 0.22, 0.05), trim_m, rot_deg=(0, 0, -24), bevel=0.02)
+
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    bpy.ops.export_scene.gltf(filepath=out_path, export_format="GLB", export_yup=True)
+    print(f"Exported Blender Hangar GLB: {out_path}")
+
+
+def main():
+    export_airliner(False, os.path.join(OUT_DIR, "airliner_twin.glb"))
+    export_airliner(True, os.path.join(OUT_DIR, "airliner_quad.glb"))
+    export_hangar(os.path.join(OUT_DIR, "hangar.glb"))
+
+
+if __name__ == "__main__":
+    main()

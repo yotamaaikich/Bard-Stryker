@@ -56,6 +56,7 @@ from hud_overlay import (
 )
 from scene_builders import (
     ExplosionEffect,
+    animate_bird_wing_flap,
     apply_weather_atmosphere,
     build_cloud_layer,
     build_cockpit_bird_frame,
@@ -185,17 +186,17 @@ class BirdStrikerApp(ShowBase):
 
     def _setup_lighting(self):
         amb = AmbientLight("ambient")
-        amb.setColor(Vec4(0.55, 0.58, 0.64, 1.0))
+        amb.setColor(Vec4(0.38, 0.42, 0.48, 1.0))
         self.render.setLight(self.render.attachNewNode(amb))
 
         sun = DirectionalLight("sun")
-        sun.setColor(Vec4(1.0, 0.96, 0.88, 1.0))
+        sun.setColor(Vec4(1.05, 1.00, 0.92, 1.0))
         sun_np = self.render.attachNewNode(sun)
         sun_np.setHpr(38, -54, 0)
         self.render.setLight(sun_np)
 
         fill = DirectionalLight("fill_light")
-        fill.setColor(Vec4(0.32, 0.40, 0.52, 1.0))
+        fill.setColor(Vec4(0.24, 0.34, 0.48, 1.0))
         fill_np = self.render.attachNewNode(fill)
         fill_np.setHpr(-140, -25, 0)
         self.render.setLight(fill_np)
@@ -794,9 +795,9 @@ class BirdStrikerApp(ShowBase):
         self.render.clearFog()
         self.set_background_color(0.28, 0.52, 0.82, 1.0)
         # Heroic 3rd-person camera framing the Control Room, glowing turntable & perched mechanical bird
-        self.cam.set_pos(3.2, 1.6, 2.55)
-        self.cam.look_at(0.75, 6.0, 1.78)
-        self.camLens.setFov(62)
+        self.cam.set_pos(-0.15, -0.6, 2.58)
+        self.cam.look_at(0.65, 6.8, 1.92)
+        self.camLens.setFov(64)
         self.hangar_ui.show()
         self._refresh_hangar_ui()
 
@@ -1359,8 +1360,9 @@ class BirdStrikerApp(ShowBase):
         self.state.speed = bird.base_speed
 
         if self.room_bird_np is not None:
-            self.room_bird_np.set_pos(1.15, 6.0, 1.31)
-            self.room_bird_np.set_h(-42)
+            self.room_bird_np.set_pos(0.8, 6.2, 1.21)
+            self.room_bird_np.set_h(132)
+            animate_bird_wing_flap(self.room_bird_np, 0.0, spread=0.0)
 
         self._spawn_next_target()
 
@@ -1468,31 +1470,42 @@ class BirdStrikerApp(ShowBase):
         p = min(1.0, self.transition_t / self.transition_duration)
 
         if p < 0.45:
-            # Phase 1: Inside Control Room -> 3rd-person camera sweeps into VR goggles on operator
+            # Phase 1: Inside Control Room -> bird turns down launch tunnel, spreads & flaps wings while camera glides toward VR headset
             t = p / 0.45
             ease = t * t * (3.0 - 2.0 * t)
             if self.room_root is not None:
                 self.room_root.show()
             self.world_root.hide()
 
-            # Camera glides from 3rd-person room view toward VR goggles & launch bay window
-            cx = 3.6 + (-1.8 - 3.6) * ease
-            cy = -0.5 + (4.25 - (-0.5)) * ease
-            cz = 2.75 + (1.30 - 2.75) * ease
+            # Camera glides from 3rd-person room view cleanly above console toward illuminated launch tunnel
+            cx = -0.15 + (0.25 - (-0.15)) * ease
+            cy = -0.6 + (3.25 - (-0.6)) * ease
+            cz = 2.58 + (2.18 - 2.58) * ease
             self.cam.set_pos(cx, cy, cz)
-            lx = 0.6 + (1.4 - 0.6) * ease
-            ly = 5.8 + (10.0 - 5.8) * ease
-            lz = 1.55 + (1.80 - 1.55) * ease
+            lx = 0.65 + (0.80 - 0.65) * ease
+            ly = 6.8 + (12.0 - 6.8) * ease
+            lz = 1.92 + (2.35 - 1.92) * ease
             self.cam.look_at(lx, ly, lz)
-            self.camLens.setFov(62 + 16 * ease)
+            self.camLens.setFov(64 + 14 * ease)
 
-            # Mechanical bird lifts off from the circular pedestal toward the open window
+            # Mechanical bird rotates forward, spreads wings, and flaps down the catapult launch tunnel!
             if self.room_bird_np is not None:
-                self.room_bird_np.set_pos(1.15, 6.0 + ease * 7.5, 1.31 + ease * 1.15)
+                turn_t = min(1.0, t / 0.28)
+                turn_ease = turn_t * turn_t * (3.0 - 2.0 * turn_t)
+                launch_t = max(0.0, (t - 0.10) / 0.90)
+                launch_ease = launch_t * launch_t
+                self.room_bird_np.set_h(132.0 * (1.0 - turn_ease))
+                self.room_bird_np.set_pos(0.8, 6.2 + launch_ease * 9.5, 1.21 + launch_ease * 1.45)
+                animate_bird_wing_flap(
+                    self.room_bird_np,
+                    self.transition_t,
+                    spread=min(1.0, 0.25 + launch_t * 1.15),
+                    flap_hz=4.8,
+                )
 
             self.hud.set_goggle_don_progress(t * 0.85, "VRゴーグル装着中...")
         else:
-            # Phase 2: Airspace 3rd-person chase behind mechanical bird -> dives into 1st-person bird view!
+            # Phase 2: Airspace 3rd-person chase behind flapping mechanical bird -> dives into 1st-person bird view!
             t = (p - 0.45) / 0.55
             ease = t * t * (3.0 - 2.0 * t)
             if self.room_root is not None:
@@ -1502,6 +1515,7 @@ class BirdStrikerApp(ShowBase):
                 self.chase_bird_np.show()
                 self.chase_bird_np.set_pos(*self.state.pos)
                 self.chase_bird_np.set_hpr(self.state.heading_deg, self.state.pitch_deg, self.state.roll_deg)
+                animate_bird_wing_flap(self.chase_bird_np, self.transition_t, spread=1.0, flap_hz=4.2)
 
             # Move bird forward smoothly during chase-to-cockpit zoom
             self.state.pos[1] += self.state.speed * 0.45 * min(dt, 0.05)
@@ -1580,9 +1594,9 @@ class BirdStrikerApp(ShowBase):
         if self.mode == "HANGAR":
             if self.room_bird_np is not None:
                 if self.hangar_step == 0:
-                    self.room_bird_np.set_h(-42)
+                    self.room_bird_np.set_h(132)
                 else:
-                    self.room_bird_np.set_h(-42 + math.sin(task.time * 0.8) * 28.0)
+                    self.room_bird_np.set_h(132 + math.sin(task.time * 0.8) * 30.0)
             return task.cont
 
         if self.mode == "GOGGLE_TRANSITION":

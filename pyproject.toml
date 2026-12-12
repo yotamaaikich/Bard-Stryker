@@ -5,6 +5,7 @@ description = "バードストライカー - Panda3D Mouse-Only VR Goggle Flight
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "panda3d>=1.10.16",
+    "panda3d-gltf>=1.3.0",
 ]
 
 [dependency-groups]
