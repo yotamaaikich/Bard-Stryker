@@ -218,10 +218,10 @@ def test_panda3d_offscreen_smoke(tmp_path):
     try:
         assert app.mode == "HANGAR"
         assert app.hangar_step == 0
-        assert app.high_score == 0
+        assert app.current_high_score == 0
         app._next_hangar_step()  # -> Step 1 (Bird)
         assert app.hangar_step == 1
-        app._select_bird(1)
+        app._select_bird(1)  # Eagle
         app._next_hangar_step()  # -> Step 2 (Bomb)
         assert app.hangar_step == 2
         app._select_bomb(2)
@@ -251,6 +251,8 @@ def test_panda3d_offscreen_smoke(tmp_path):
         assert app.state.skipped_planes == 1 or app.mode == "GAME_OVER"
 
         if app.mode == "FLIGHT":
+            # Drain battery near zero right before strike -> should NOT game over on continue!
+            app.state.battery = 1.0
             app._trigger_strike(hit_precision=1.1, hit_part=HIT_PART_SPECS["WINDSHIELD"])
             assert app.mode == "IMPACT_SEQUENCE"
 
@@ -262,17 +264,20 @@ def test_panda3d_offscreen_smoke(tmp_path):
             assert app.mode == "STRIKE_RESULT"
             assert app.state.durability == 0.0
             assert app.state.birds_lost == 1
-            assert app.high_score == app.state.last_strike_score
+            assert app.current_high_score == app.state.last_strike_score
+            # Other bird's individual high score remains untouched (0)
+            assert app.high_scores[BIRD_SPECS[0].id] == 0
             assert app.state.new_record is True
             assert hs_file.exists()
 
-            # Step sequential score calculation UI and continue -> replays 3P->1P transition!
+            # Step sequential score calculation UI and continue -> resets battery & replays 3P->1P!
             app._update_sequential_score_ui(1.0)
             app._on_result_action_click()  # fast-forward
             assert app.calc_t >= app.calc_duration
-            app._on_result_action_click()  # proceed with fresh bird
+            app._on_result_action_click()  # proceed with fresh bird & full battery
             assert app.mode == "GOGGLE_TRANSITION"
             assert app.state.durability == app.selected_bird.max_durability
+            assert app.state.battery == app.state.max_battery
             for _ in range(50):
                 app._update_transition(0.05)
                 if app.mode == "FLIGHT":

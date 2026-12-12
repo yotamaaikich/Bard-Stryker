@@ -76,7 +76,7 @@ class BirdStrikerApp(ShowBase):
         self.highscore_path = highscore_path or os.path.join(
             os.path.dirname(os.path.abspath(__file__)), "highscore.json"
         )
-        self.high_score = self._load_high_score()
+        self.high_scores = self._load_high_scores()
 
         # Player hangar selections
         self.bird_idx = 0
@@ -139,20 +139,29 @@ class BirdStrikerApp(ShowBase):
 
         self.taskMgr.add(self._update_task, "bird_striker_update")
 
-    def _load_high_score(self) -> int:
+    def _load_high_scores(self) -> dict[str, int]:
+        scores = {b.id: 0 for b in BIRD_SPECS}
         try:
             with open(self.highscore_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                return max(0, int(data.get("high_score", 0)))
+                by_bird = data.get("by_bird", {})
+                if isinstance(by_bird, dict):
+                    for b in BIRD_SPECS:
+                        scores[b.id] = max(0, int(by_bird.get(b.id, 0)))
         except (OSError, ValueError, TypeError):
-            return 0
+            pass
+        return scores
 
-    def _save_high_score(self) -> None:
+    def _save_high_scores(self) -> None:
         try:
             with open(self.highscore_path, "w", encoding="utf-8") as f:
-                json.dump({"high_score": self.high_score}, f, indent=2)
+                json.dump({"by_bird": self.high_scores}, f, indent=2)
         except OSError:
             pass
+
+    @property
+    def current_high_score(self) -> int:
+        return self.high_scores.get(self.selected_bird.id, 0)
 
     @property
     def selected_bird(self) -> BirdSpec:
@@ -457,6 +466,13 @@ class BirdStrikerApp(ShowBase):
                 self.next_btn["frameColor"] = (0.28, 0.86, 1.0, 0.98)
 
         for i, btn in enumerate(self.bird_buttons):
+            b_spec = BIRD_SPECS[i]
+            b_hs = self.high_scores.get(b_spec.id, 0)
+            btn["text"] = (
+                f"{b_spec.name_jp}  (最高 {b_hs:,})\n"
+                f"{b_spec.description}\n"
+                f"速度 {b_spec.base_speed:.0f} / 耐久 {b_spec.max_durability:.0f} / 燃費 {b_spec.energy_efficiency:.2f}x"
+            )
             btn["frameColor"] = (
                 (0.18, 0.56, 0.85, 0.96) if i == self.bird_idx else (0.14, 0.18, 0.26, 0.90)
             )
@@ -469,7 +485,8 @@ class BirdStrikerApp(ShowBase):
                 (0.20, 0.68, 0.48, 0.96) if i == self.battery_idx else (0.14, 0.18, 0.26, 0.90)
             )
 
-        self.intro_hs_text.setText(f"HIGH SCORE: {self.high_score:,} pt")
+        best_all = max(self.high_scores.values()) if self.high_scores else 0
+        self.intro_hs_text.setText(f"TOP RECORD: {best_all:,} pt")
 
         b = self.selected_bird
         bm = self.selected_bomb
@@ -486,7 +503,7 @@ class BirdStrikerApp(ShowBase):
             f"通常消費　: -{drain_glide:.1f} Wh/s\n"
             f"ブースト　: -{drain_boost:.1f} Wh/s\n"
             f"最大滑空　: 約 {est_glide_sec:.1f} 秒\n"
-            f"HIGH SCORE: {self.high_score:,} pt"
+            f"機体別記録: {self.current_high_score:,} pt"
         )
 
         # Rebuild 3D Control Room & Mechanical Bird on launch rail
@@ -544,7 +561,7 @@ class BirdStrikerApp(ShowBase):
             max_battery=bat.capacity,
             durability=bird.max_durability,
             max_durability=bird.max_durability,
-            high_score=self.high_score,
+            high_score=self.current_high_score,
         )
 
         if self.cockpit_np is not None:
@@ -705,14 +722,15 @@ class BirdStrikerApp(ShowBase):
 
         self.state.strikes += 1
         self.state.last_strike_score = result.total_points
-        is_new_record = result.total_points > self.high_score
+        bird_id = self.selected_bird.id
+        is_new_record = result.total_points > self.current_high_score
         if result.total_points > self.state.run_best_score:
             self.state.run_best_score = result.total_points
         if is_new_record:
-            self.high_score = result.total_points
+            self.high_scores[bird_id] = result.total_points
             self.state.high_score = result.total_points
             self.state.new_record = True
-            self._save_high_score()
+            self._save_high_scores()
 
         self.state.total_casualties += result.casualties
         # Mechanical bird breaks on every impact (1 sortie = 1 bird)
@@ -912,7 +930,7 @@ class BirdStrikerApp(ShowBase):
             (0.79, f"天候・機体　{r.weather_name} / {r.plane_name}", s3),
             (1.16, f"命中部位　　{r.hit_part_name} (×{r.part_multiplier:.2f})", s4),
             (1.53, f"結果　　　　{'墜落' if r.outcome == 'CRASH' else '不時着'}", s5),
-            (1.90, f"使用機体　　大破（残電池 {self.state.battery:.0f} Wh）", float(r.total_points)),
+            (1.90, "使用機体　　大破（次機は電池全回復）", float(r.total_points)),
         ]
 
         visible_lines = []
@@ -933,7 +951,7 @@ class BirdStrikerApp(ShowBase):
             rec_badge = "  ★NEW RECORD!★" if self.pending_is_new_record else ""
             self.calc_total_np.setText(
                 f"SCORE  {r.total_points:,}{rec_badge}\n"
-                f"HIGH SCORE  {self.high_score:,}"
+                f"{self.selected_bird.name_jp} 記録  {self.current_high_score:,}"
             )
         else:
             self.calc_total_np.setText(f"SCORE  {shown_pts:,}")
@@ -971,7 +989,7 @@ class BirdStrikerApp(ShowBase):
 
         if self.result_action_btn is not None:
             if self.calc_t >= self.calc_duration:
-                self.result_action_btn["text"] = "次の機体で出撃" if self.state.battery > 0.0 else "結果へ"
+                self.result_action_btn["text"] = "次の機体で出撃"
                 self.result_action_btn["frameColor"] = (0.28, 0.90, 0.62, 0.96)
             else:
                 self.result_action_btn["text"] = "スキップ"
@@ -979,14 +997,11 @@ class BirdStrikerApp(ShowBase):
 
     def _continue_after_strike(self, skip_transition: bool = False):
         self.result_ui.node().removeAllChildren()
-        if self.state.battery <= 0.0:
-            self._enter_game_over()
-            return
 
-        # Deploy a fresh mechanical bird (since previous bird broke on impact!)
-        # Keep remaining battery, and replay 3rd-person -> 1st-person transition!
+        # Deploy a fresh mechanical bird: BOTH durability and battery reset to full!
         bird = self.selected_bird
         self.state.durability = bird.max_durability
+        self.state.battery = self.state.max_battery
         self.state.pos = [self.state.pos[0], self.state.pos[1], 235.0]
         self.state.pitch_deg = -5.0
         self.state.roll_deg = 0.0
@@ -1044,7 +1059,7 @@ class BirdStrikerApp(ShowBase):
         rec_line = "★ NEW RECORD! ★\n" if self.state.new_record else ""
         summary = (
             f"{rec_line}"
-            f"RANK　{grade}   |   HIGH SCORE　{self.high_score:,}\n"
+            f"RANK　{grade}   |   機体記録　{self.current_high_score:,}\n"
             f"今回最高　{self.state.run_best_score:,}   |   合計死者　{self.state.total_casualties:,} 名\n"
             f"墜落 {self.state.crashes}　/　不時着 {self.state.emergency_landings}　/　スルー {self.state.skipped_planes}"
         )
