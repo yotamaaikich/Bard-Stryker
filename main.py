@@ -94,7 +94,7 @@ class BirdStrikerApp(ShowBase):
         self.alert_msg = ""
         self.alert_timer = 0.0
         self.transition_t = 0.0
-        self.transition_duration = 2.0
+        self.transition_duration = 1.65
         self.impact_t = 0.0
         self.impact_duration = 2.6
         self.impact_origin_pos = [0.0, 0.0, 220.0]
@@ -213,9 +213,9 @@ class BirdStrikerApp(ShowBase):
         )
 
         OnscreenText(
-            text="バードストライカー  //  VRゴーグル操縦システム",
-            pos=(0, 0.84),
-            scale=0.058,
+            text="バードストライカー",
+            pos=(0, 0.83),
+            scale=0.068,
             fg=(0.45, 0.92, 1.0, 1.0),
             align=TextNode.ACenter,
             font=self.font,
@@ -224,7 +224,7 @@ class BirdStrikerApp(ShowBase):
         self.step_banner = OnscreenText(
             text="",
             pos=(-0.78, 0.62),
-            scale=0.031,
+            scale=0.030,
             fg=(0.68, 0.88, 0.98, 0.95),
             align=TextNode.ACenter,
             font=self.font,
@@ -233,8 +233,8 @@ class BirdStrikerApp(ShowBase):
         )
         self.step_title = OnscreenText(
             text="",
-            pos=(-1.32, 0.51),
-            scale=0.044,
+            pos=(-1.30, 0.50),
+            scale=0.046,
             fg=(1.0, 0.88, 0.42, 1.0),
             align=TextNode.ALeft,
             font=self.font,
@@ -247,23 +247,22 @@ class BirdStrikerApp(ShowBase):
 
         # --- Step 0: Simple Game Explanation ---
         intro_text = (
-            "【ゲームの目的】\n"
-            "VRゴーグルで機械の鳥と視点を共有し、\n"
-            "正面から来る旅客機に突撃して撃墜せよ！\n"
+            "VRゴーグルで機械の鳥を操り、\n"
+            "正面から来る旅客機を撃墜せよ。\n"
             "\n"
-            "【基本ルール】\n"
-            "1. 操作はマウスのみ（移動で滑空 / 左クリック長押しでブースト）\n"
-            "2. 爆弾の量が多いほど破壊力UP、ただし電力消費も増加\n"
-            "3. バッテリーが切れると即・強制ゲームオーバー\n"
-            "4. 急所（フロントガラス・エンジン・尾翼）を狙うと「墜落」し高評価！\n"
-            "   威力不足で「不時着」になると評価が大きく下がります\n"
-            "5. 右クリック（または通過）で次の飛行機へスルー可能\n"
-            "   ※ただし後方乱気流で鳥が破損する危険あり"
+            "・マウス移動：操舵\n"
+            "・左クリック：ブースト（電力消費）\n"
+            "・右クリック：スルー（乱気流注意）\n"
+            "・急所を狙えば「墜落」、\n"
+            "  威力不足なら「不時着」（評価低下）\n"
+            "\n"
+            "※1回突撃するごとに機体は破壊。\n"
+            "  バッテリーが切れるとゲームオーバー。"
         )
         OnscreenText(
             text=intro_text,
-            pos=(-1.31, 0.36),
-            scale=0.032,
+            pos=(-1.30, 0.34),
+            scale=0.034,
             fg=(0.90, 0.96, 1.0, 1.0),
             align=TextNode.ALeft,
             font=self.font,
@@ -271,8 +270,8 @@ class BirdStrikerApp(ShowBase):
         )
         self.intro_hs_text = OnscreenText(
             text="",
-            pos=(-0.78, -0.45),
-            scale=0.038,
+            pos=(-0.78, -0.48),
+            scale=0.040,
             fg=(1.0, 0.90, 0.30, 1.0),
             align=TextNode.ACenter,
             font=self.font,
@@ -281,30 +280,21 @@ class BirdStrikerApp(ShowBase):
         )
 
         # --- Step 1: Mechanical Bird Selection ---
-        OnscreenText(
-            text="搭乗（リンク）する機械の鳥を1機選んでください。",
-            pos=(-1.31, 0.40),
-            scale=0.031,
-            fg=(0.78, 0.88, 0.96, 0.95),
-            align=TextNode.ALeft,
-            font=self.font,
-            parent=self.step_frames[1],
-        )
         self.bird_buttons: list[DirectButton] = []
         for idx, b in enumerate(BIRD_SPECS):
             btn = DirectButton(
                 text=(
                     f"{b.name_jp}\n"
                     f"{b.description}\n"
-                    f"速度:{b.base_speed:.0f}  耐久:{b.max_durability:.0f}  燃費:{b.energy_efficiency:.2f}x"
+                    f"速度 {b.base_speed:.0f} / 耐久 {b.max_durability:.0f} / 燃費 {b.energy_efficiency:.2f}x"
                 ),
-                text_scale=0.030,
+                text_scale=0.031,
                 text_font=self.font,
                 text_fg=(0.95, 0.98, 1.0, 1.0),
                 text_pos=(0, 0.035),
                 relief=DGG.FLAT,
                 frameSize=(-0.54, 0.54, -0.105, 0.105),
-                pos=(-0.78, 0, 0.21 - idx * 0.24),
+                pos=(-0.78, 0, 0.25 - idx * 0.24),
                 command=self._select_bird,
                 extraArgs=[idx],
                 parent=self.step_frames[1],
@@ -312,26 +302,17 @@ class BirdStrikerApp(ShowBase):
             self.bird_buttons.append(btn)
 
         # --- Step 2: Bomb Load Selection ---
-        OnscreenText(
-            text="搭載する爆弾の量を選んでください（消費電力と破壊力が変化）。",
-            pos=(-1.31, 0.40),
-            scale=0.031,
-            fg=(0.78, 0.88, 0.96, 0.95),
-            align=TextNode.ALeft,
-            font=self.font,
-            parent=self.step_frames[2],
-        )
         self.bomb_buttons: list[DirectButton] = []
         for idx, bm in enumerate(BOMB_LOAD_SPECS):
             btn = DirectButton(
-                text=f"{bm.name_jp}   |   電力消費: {bm.energy_multiplier:.2f}x   |   破壊力: {bm.destructive_power:.0f}",
-                text_scale=0.031,
+                text=f"{bm.name_jp}   |   消費 {bm.energy_multiplier:.2f}x   |   威力 {bm.destructive_power:.0f}",
+                text_scale=0.032,
                 text_font=self.font,
                 text_fg=(0.95, 0.98, 1.0, 1.0),
                 text_pos=(0, -0.008),
                 relief=DGG.FLAT,
-                frameSize=(-0.54, 0.54, -0.068, 0.068),
-                pos=(-0.78, 0, 0.24 - idx * 0.165),
+                frameSize=(-0.54, 0.54, -0.072, 0.072),
+                pos=(-0.78, 0, 0.28 - idx * 0.17),
                 command=self._select_bomb,
                 extraArgs=[idx],
                 parent=self.step_frames[2],
@@ -339,26 +320,17 @@ class BirdStrikerApp(ShowBase):
             self.bomb_buttons.append(btn)
 
         # --- Step 3: Battery Limit Selection ---
-        OnscreenText(
-            text="バッテリー上限を決めてください（0になると強制ゲームオーバー）。",
-            pos=(-1.31, 0.40),
-            scale=0.031,
-            fg=(0.78, 0.88, 0.96, 0.95),
-            align=TextNode.ALeft,
-            font=self.font,
-            parent=self.step_frames[3],
-        )
         self.battery_buttons: list[DirectButton] = []
         for idx, bat in enumerate(BATTERY_CAP_SPECS):
             btn = DirectButton(
                 text=bat.name_jp,
-                text_scale=0.033,
+                text_scale=0.034,
                 text_font=self.font,
                 text_fg=(0.95, 0.98, 1.0, 1.0),
                 text_pos=(0, -0.009),
                 relief=DGG.FLAT,
-                frameSize=(-0.54, 0.54, -0.080, 0.080),
-                pos=(-0.78, 0, 0.20 - idx * 0.20),
+                frameSize=(-0.54, 0.54, -0.085, 0.085),
+                pos=(-0.78, 0, 0.24 - idx * 0.21),
                 command=self._select_battery,
                 extraArgs=[idx],
                 parent=self.step_frames[3],
@@ -368,8 +340,8 @@ class BirdStrikerApp(ShowBase):
         # --- Step 4: Final Confirmation & Launch ---
         self.summary_text = OnscreenText(
             text="",
-            pos=(-1.31, 0.36),
-            scale=0.033,
+            pos=(-1.30, 0.34),
+            scale=0.035,
             fg=(0.88, 0.96, 1.0, 1.0),
             align=TextNode.ALeft,
             font=self.font,
@@ -392,8 +364,8 @@ class BirdStrikerApp(ShowBase):
 
         # Navigation buttons at bottom of wizard panel
         self.back_btn = DirectButton(
-            text="◀ 戻る",
-            text_scale=0.036,
+            text="戻る",
+            text_scale=0.038,
             text_font=self.font,
             text_fg=(0.95, 0.98, 1.0, 1.0),
             text_pos=(0, -0.010),
@@ -405,8 +377,8 @@ class BirdStrikerApp(ShowBase):
             parent=self.hangar_ui,
         )
         self.next_btn = DirectButton(
-            text="次へ ▶",
-            text_scale=0.040,
+            text="次へ",
+            text_scale=0.042,
             text_font=self.font,
             text_fg=(0.04, 0.08, 0.10, 1.0),
             text_pos=(0, -0.011),
@@ -448,11 +420,11 @@ class BirdStrikerApp(ShowBase):
 
     def _refresh_hangar_ui(self):
         step_titles = [
-            "0. ゲーム説明 (BRIEFING)",
-            "1. 機械の鳥を選択 (BIRD)",
-            "2. 爆弾の量を選択 (BOMB LOAD)",
-            "3. バッテリー上限を決定 (BATTERY)",
-            "4. 最終確認・出撃 (LAUNCH)",
+            "ゲーム説明",
+            "機体を選ぶ",
+            "爆弾の量を選ぶ",
+            "バッテリー上限",
+            "出撃確認",
         ]
         labels = ["説明", "①機体", "②爆弾", "③電力", "④出撃"]
         banner = "  ->  ".join(
@@ -469,8 +441,8 @@ class BirdStrikerApp(ShowBase):
 
         if self.hangar_step == 0:
             self.back_btn.hide()
-            self.next_btn["text"] = "機体準備を始める (次へ ▶)"
-            self.next_btn["frameSize"] = (-0.52, 0.52, -0.068, 0.068)
+            self.next_btn["text"] = "スタート"
+            self.next_btn["frameSize"] = (-0.42, 0.42, -0.068, 0.068)
             self.next_btn.set_pos(-0.78, 0, -0.76)
             self.next_btn["frameColor"] = (0.28, 0.86, 1.0, 0.98)
         else:
@@ -478,10 +450,10 @@ class BirdStrikerApp(ShowBase):
             self.next_btn["frameSize"] = (-0.32, 0.32, -0.068, 0.068)
             self.next_btn.set_pos(-0.54, 0, -0.76)
             if self.hangar_step == 4:
-                self.next_btn["text"] = "VRゴーグル装着・出撃"
+                self.next_btn["text"] = "出撃"
                 self.next_btn["frameColor"] = (0.25, 0.92, 0.62, 0.98)
             else:
-                self.next_btn["text"] = "次へ ▶"
+                self.next_btn["text"] = "次へ"
                 self.next_btn["frameColor"] = (0.28, 0.86, 1.0, 0.98)
 
         for i, btn in enumerate(self.bird_buttons):
@@ -497,7 +469,7 @@ class BirdStrikerApp(ShowBase):
                 (0.20, 0.68, 0.48, 0.96) if i == self.battery_idx else (0.14, 0.18, 0.26, 0.90)
             )
 
-        self.intro_hs_text.setText(f"現在の歴代ハイスコア: {self.high_score:,} pt")
+        self.intro_hs_text.setText(f"HIGH SCORE: {self.high_score:,} pt")
 
         b = self.selected_bird
         bm = self.selected_bomb
@@ -507,16 +479,14 @@ class BirdStrikerApp(ShowBase):
         est_glide_sec = bat.capacity / drain_glide
 
         self.summary_text.setText(
-            f"【最終出撃構成】\n"
-            f"・機械の鳥: {b.name_jp}\n"
-            f"・爆弾搭載: {bm.name_jp} (破壊力: {bm.destructive_power:.0f})\n"
-            f"・バッテリー上限: {bat.capacity:.0f} Wh (倍率 x{bat.score_bonus:.2f})\n"
+            f"機体　　　: {b.name_jp}\n"
+            f"爆弾　　　: {bm.name_jp} (威力 {bm.destructive_power:.0f})\n"
+            f"バッテリー: {bat.capacity:.0f} Wh (倍率 x{bat.score_bonus:.2f})\n"
             f"\n"
-            f"【予測パフォーマンス】\n"
-            f"・通常滑空消費: -{drain_glide:.1f} Wh/s\n"
-            f"・ブースト時消費: -{drain_boost:.1f} Wh/s\n"
-            f"・推定最大滑空時間: 約 {est_glide_sec:.1f} 秒\n"
-            f"・歴代ハイスコア: {self.high_score:,} pt"
+            f"通常消費　: -{drain_glide:.1f} Wh/s\n"
+            f"ブースト　: -{drain_boost:.1f} Wh/s\n"
+            f"最大滑空　: 約 {est_glide_sec:.1f} 秒\n"
+            f"HIGH SCORE: {self.high_score:,} pt"
         )
 
         # Rebuild 3D Control Room & Mechanical Bird on launch rail
@@ -617,7 +587,7 @@ class BirdStrikerApp(ShowBase):
         self.hud.set_visible(True)
         self.camLens.setFov(78)
         self.mode = "FLIGHT"
-        self._set_alert("VRゴーグル接続完了 - 正面から接近する旅客機を捕捉せよ！", 2.4)
+        self._set_alert("出撃！", 1.2)
 
     def _spawn_next_target(self):
         self.wave_index += 1
@@ -711,8 +681,8 @@ class BirdStrikerApp(ShowBase):
             return
 
         self._set_alert(
-            f"目標スルー！ 後方乱気流に接触 (機体損傷 -{dmg:.1f}) -> 次の旅客機へ",
-            2.6,
+            f"スルー！ 乱気流損傷 -{dmg:.1f}",
+            2.0,
         )
         self._spawn_next_target()
 
@@ -745,6 +715,9 @@ class BirdStrikerApp(ShowBase):
             self._save_high_score()
 
         self.state.total_casualties += result.casualties
+        # Mechanical bird breaks on every impact (1 sortie = 1 bird)
+        self.state.durability = 0.0
+        self.state.birds_lost += 1
         self.state.rating_score = max(0.0, min(100.0, self.state.rating_score + result.rating_delta))
         if result.outcome == "CRASH":
             self.state.crashes += 1
@@ -769,7 +742,7 @@ class BirdStrikerApp(ShowBase):
                 self.crash_fx_np.removeNode()
             self.crash_fx_np = build_crash_fx_cluster(result.outcome == "CRASH")
             self.crash_fx_np.reparent_to(self.target_np)
-        self.hud.set_crash_glitch(1.0, "衝撃検知 // 機体クラッシュ!!")
+        self.hud.set_crash_glitch(1.0, "機体大破！")
 
     def _finish_impact_sequence(self):
         if self.pending_result is None:
@@ -790,10 +763,9 @@ class BirdStrikerApp(ShowBase):
         self.calc_t = 0.0
 
         is_crash = result.outcome == "CRASH"
-        title = "撃墜分析：旅客機 墜落 (CRASH)" if is_crash else "撃墜分析：不時着 (EMERGENCY LANDING) - 評価低下"
+        title = "RESULT  —  墜落撃墜！" if is_crash else "RESULT  —  不時着（評価低下）"
         title_col = (1.0, 0.36, 0.22, 1.0) if is_crash else (1.0, 0.78, 0.24, 1.0)
 
-        # Full overlay backdrop
         DirectFrame(
             frameColor=(0.02, 0.04, 0.08, 0.88),
             frameSize=(-1.32, 1.32, -0.84, 0.84),
@@ -802,8 +774,8 @@ class BirdStrikerApp(ShowBase):
 
         OnscreenText(
             text=title,
-            pos=(0, 0.72),
-            scale=0.052,
+            pos=(0, 0.71),
+            scale=0.056,
             fg=title_col,
             align=TextNode.ACenter,
             font=self.font,
@@ -819,27 +791,45 @@ class BirdStrikerApp(ShowBase):
             center_z=-0.02,
         )
 
-        # Right Panel: Sequential Point Calculation & Evaluation Meter
+        # Right Panel: Commercial-Game Result Card
         DirectFrame(
             frameColor=(0.04, 0.08, 0.14, 0.94),
             frameSize=(-0.14, 1.24, -0.52, 0.44),
             pos=(0.0, 0, -0.02),
             parent=self.result_ui,
         )
+
+        # Rank Badge box (top-right of card)
+        DirectFrame(
+            frameColor=(0.08, 0.14, 0.22, 0.96),
+            frameSize=(0.82, 1.18, 0.06, 0.38),
+            pos=(0.0, 0, -0.02),
+            parent=self.result_ui,
+        )
         OnscreenText(
-            text="ポイント逐次計算 ・ 評価判定 (SCORING LOG)",
-            pos=(0.55, 0.385),
-            scale=0.036,
-            fg=(0.45, 0.92, 1.0, 1.0),
+            text="RANK",
+            pos=(1.00, 0.31),
+            scale=0.028,
+            fg=(0.62, 0.86, 0.98, 0.95),
             align=TextNode.ACenter,
             font=self.font,
             parent=self.result_ui,
         )
+        self.rank_badge_np = OnscreenText(
+            text="...",
+            pos=(1.00, 0.14),
+            scale=0.115,
+            fg=(1.0, 0.88, 0.28, 1.0),
+            align=TextNode.ACenter,
+            font=self.font,
+            parent=self.result_ui,
+            mayChange=True,
+        )
 
         self.calc_text_np = OnscreenText(
             text="",
-            pos=(-0.10, 0.30),
-            scale=0.0285,
+            pos=(-0.09, 0.34),
+            scale=0.032,
             fg=(0.90, 0.96, 1.0, 1.0),
             align=TextNode.ALeft,
             font=self.font,
@@ -849,8 +839,8 @@ class BirdStrikerApp(ShowBase):
 
         self.calc_total_np = OnscreenText(
             text="",
-            pos=(0.55, -0.21),
-            scale=0.044,
+            pos=(0.55, -0.18),
+            scale=0.046,
             fg=(1.0, 0.92, 0.30, 1.0),
             align=TextNode.ACenter,
             font=self.font,
@@ -861,20 +851,20 @@ class BirdStrikerApp(ShowBase):
         # Evaluation gauge bar
         DirectFrame(
             frameColor=(0.10, 0.14, 0.20, 0.95),
-            frameSize=(-0.56, 0.56, -0.032, 0.032),
-            pos=(0.55, 0, -0.35),
+            frameSize=(-0.56, 0.56, -0.028, 0.028),
+            pos=(0.55, 0, -0.34),
             parent=self.result_ui,
         )
         self.eval_bar_fill = DirectFrame(
             frameColor=(0.25, 0.88, 0.62, 0.95),
-            frameSize=(0.0, 1.12 * (prev_rating / 100.0), -0.026, 0.026),
-            pos=(-0.01, 0, -0.35),
+            frameSize=(0.0, 1.12 * (prev_rating / 100.0), -0.022, 0.022),
+            pos=(-0.01, 0, -0.34),
             parent=self.result_ui,
         )
         self.eval_label_np = OnscreenText(
             text="",
             pos=(0.55, -0.44),
-            scale=0.033,
+            scale=0.032,
             fg=(0.88, 0.96, 1.0, 1.0),
             align=TextNode.ACenter,
             font=self.font,
@@ -883,14 +873,14 @@ class BirdStrikerApp(ShowBase):
         )
 
         self.result_action_btn = DirectButton(
-            text="計算早送り (SKIP)",
+            text="スキップ",
             text_scale=0.042,
             text_font=self.font,
             text_fg=(0.04, 0.08, 0.10, 1.0),
             text_pos=(0, -0.012),
             relief=DGG.FLAT,
             frameColor=(0.95, 0.78, 0.28, 0.96),
-            frameSize=(-0.48, 0.48, -0.068, 0.068),
+            frameSize=(-0.44, 0.44, -0.066, 0.066),
             pos=(0.55, 0, -0.66),
             command=self._on_result_action_click,
             parent=self.result_ui,
@@ -917,12 +907,12 @@ class BirdStrikerApp(ShowBase):
         s5 = s4 * r.outcome_multiplier * r.battery_bonus
 
         steps: list[tuple[float, str, float]] = [
-            (0.05, f"1. 死者数基礎点: {r.casualties}名 × 10 = {base_pts:,} pt", float(base_pts)),
-            (0.45, f"2. × 高度補正 ({r.altitude_m:.0f}m): ×{r.alt_multiplier:.2f}  -> {int(round(s1)):,} pt", s1),
-            (0.85, f"3. × 地形補正 ({r.terrain_name}): ×{r.terrain_multiplier:.2f}  -> {int(round(s2)):,} pt", s2),
-            (1.25, f"4. × 天候補正 ({r.weather_name}): ×{r.weather_multiplier:.2f}  -> {int(round(s3)):,} pt", s3),
-            (1.65, f"5. × 機体＆部位 ({r.plane_name} / {r.hit_part_name}): ×{r.size_multiplier:.2f} ×{r.part_multiplier:.2f} -> {int(round(s4)):,} pt", s4),
-            (2.05, f"6. × 結果＆電力枠 ({'墜落' if r.outcome == 'CRASH' else '不時着'}): ×{r.outcome_multiplier:.2f} ×{r.battery_bonus:.2f}", s5),
+            (0.05, f"死者数　　　{r.casualties:,} 名", float(base_pts)),
+            (0.42, f"高度・地形　{r.altitude_m:.0f}m / {r.terrain_name}", s2),
+            (0.79, f"天候・機体　{r.weather_name} / {r.plane_name}", s3),
+            (1.16, f"命中部位　　{r.hit_part_name} (×{r.part_multiplier:.2f})", s4),
+            (1.53, f"結果　　　　{'墜落' if r.outcome == 'CRASH' else '不時着'}", s5),
+            (1.90, f"使用機体　　大破（残電池 {self.state.battery:.0f} Wh）", float(r.total_points)),
         ]
 
         visible_lines = []
@@ -932,25 +922,27 @@ class BirdStrikerApp(ShowBase):
                 visible_lines.append(line)
                 running_val = val
             else:
-                visible_lines.append("   計算スキャン中...")
                 break
 
         self.calc_text_np.setText("\n".join(visible_lines))
 
-        if self.calc_t >= 2.45:
-            rec_badge = "  ★ NEW RECORD! ★" if self.pending_is_new_record else ""
+        # Smooth rolling counter
+        roll_p = min(1.0, self.calc_t / 2.25)
+        shown_pts = r.total_points if self.calc_t >= 2.25 else int(round(running_val * (0.4 + 0.6 * roll_p)))
+        if self.calc_t >= 2.25:
+            rec_badge = "  ★NEW RECORD!★" if self.pending_is_new_record else ""
             self.calc_total_np.setText(
-                f"確定記録: {r.total_points:,} pt{rec_badge}\n"
-                f"歴代ハイスコア: {self.high_score:,} pt"
+                f"SCORE  {r.total_points:,}{rec_badge}\n"
+                f"HIGH SCORE  {self.high_score:,}"
             )
         else:
-            self.calc_total_np.setText(f"小計計算中: {int(round(running_val)):,} pt ...")
+            self.calc_total_np.setText(f"SCORE  {shown_pts:,}")
 
         # Animate evaluation gauge from prev_rating -> new_rating
-        eval_p = max(0.0, min(1.0, (self.calc_t - 2.35) / 0.75))
+        eval_p = max(0.0, min(1.0, (self.calc_t - 2.15) / 0.75))
         cur_eval = self.pending_prev_rating + (self.state.rating_score - self.pending_prev_rating) * eval_p
         if self.eval_bar_fill is not None:
-            self.eval_bar_fill["frameSize"] = (0.0, 1.12 * (cur_eval / 100.0), -0.026, 0.026)
+            self.eval_bar_fill["frameSize"] = (0.0, 1.12 * (cur_eval / 100.0), -0.022, 0.022)
             if cur_eval >= 78.0:
                 self.eval_bar_fill["frameColor"] = (0.25, 0.90, 0.62, 0.95)
             elif cur_eval >= 55.0:
@@ -958,38 +950,63 @@ class BirdStrikerApp(ShowBase):
             else:
                 self.eval_bar_fill["frameColor"] = (1.0, 0.28, 0.22, 0.95)
 
+        if hasattr(self, "rank_badge_np") and self.rank_badge_np is not None:
+            grade = rating_grade_from_score(cur_eval)
+            self.rank_badge_np.setText(grade)
+            grade_cols = {
+                "S": (1.0, 0.90, 0.25, 1.0),
+                "A": (0.30, 0.96, 0.65, 1.0),
+                "B": (0.45, 0.88, 1.0, 1.0),
+                "C": (1.0, 0.74, 0.26, 1.0),
+                "D": (1.0, 0.30, 0.25, 1.0),
+            }
+            self.rank_badge_np.setFg(grade_cols.get(grade, (1, 1, 1, 1)))
+
         if self.eval_label_np is not None:
-            if self.calc_t >= 2.75:
+            if self.calc_t >= 2.65:
                 sign = "+" if r.rating_delta >= 0 else ""
-                prev_g = rating_grade_from_score(self.pending_prev_rating)
-                new_desc = rating_description(self.state.rating_score)
-                self.eval_label_np.setText(
-                    f"評価: {prev_g}({self.pending_prev_rating:.0f}) -> {new_desc} [{self.state.rating_score:.0f}/100] ({sign}{r.rating_delta:.0f})\n"
-                    f"理由: {r.rating_reason}"
-                )
+                self.eval_label_np.setText(f"{r.rating_reason}  ({sign}{r.rating_delta:.0f})")
             else:
-                self.eval_label_np.setText(f"評価算出中... [{cur_eval:.0f}/100]")
+                self.eval_label_np.setText("")
 
         if self.result_action_btn is not None:
             if self.calc_t >= self.calc_duration:
-                self.result_action_btn["text"] = "次のターゲットへ出撃 (残電力継続)"
+                self.result_action_btn["text"] = "次の機体で出撃" if self.state.battery > 0.0 else "結果へ"
                 self.result_action_btn["frameColor"] = (0.28, 0.90, 0.62, 0.96)
             else:
-                self.result_action_btn["text"] = "計算早送り (SKIP)"
+                self.result_action_btn["text"] = "スキップ"
                 self.result_action_btn["frameColor"] = (0.95, 0.78, 0.28, 0.96)
 
-    def _continue_after_strike(self):
+    def _continue_after_strike(self, skip_transition: bool = False):
         self.result_ui.node().removeAllChildren()
-        if self.state.battery <= 0.0 or self.state.durability <= 0.0:
+        if self.state.battery <= 0.0:
             self._enter_game_over()
             return
-        # Re-center pitch slightly and launch onto next corridor target
-        self.state.pos[2] = max(175.0, min(320.0, self.state.pos[2] + 30.0))
-        self.state.pitch_deg = -4.0
+
+        # Deploy a fresh mechanical bird (since previous bird broke on impact!)
+        # Keep remaining battery, and replay 3rd-person -> 1st-person transition!
+        bird = self.selected_bird
+        self.state.durability = bird.max_durability
+        self.state.pos = [self.state.pos[0], self.state.pos[1], 235.0]
+        self.state.pitch_deg = -5.0
+        self.state.roll_deg = 0.0
+        self.state.speed = bird.base_speed
+
+        if self.room_bird_np is not None:
+            self.room_bird_np.set_pos(1.4, 7.0, 1.72)
+
         self._spawn_next_target()
-        self.hud.set_visible(True)
-        self.mode = "FLIGHT"
-        self._set_alert("次期ターゲット捕捉 - 飛行再開", 1.8)
+
+        if skip_transition:
+            self._finish_goggle_transition()
+            return
+
+        self.transition_t = 0.0
+        self.mode = "GOGGLE_TRANSITION"
+        self.world_root.hide()
+        if self.room_root is not None:
+            self.room_root.show()
+        self.hud.set_goggle_don_progress(0.0, "機体交換 ・ 出撃！")
 
     def _enter_game_over(self):
         self.mode = "GAME_OVER"
@@ -999,45 +1016,42 @@ class BirdStrikerApp(ShowBase):
         self.hud.set_visible(False)
 
         DirectFrame(
-            frameColor=(0.08, 0.03, 0.04, 0.92),
-            frameSize=(-0.88, 0.88, -0.68, 0.68),
+            frameColor=(0.06, 0.03, 0.05, 0.92),
+            frameSize=(-0.82, 0.82, -0.64, 0.64),
             parent=self.gameover_ui,
         )
 
         OnscreenText(
-            text="GAME OVER  //  強制終了",
-            pos=(0, 0.52),
-            scale=0.068,
+            text="GAME OVER",
+            pos=(0, 0.48),
+            scale=0.078,
             fg=(1.0, 0.25, 0.22, 1.0),
             align=TextNode.ACenter,
             font=self.font,
             parent=self.gameover_ui,
         )
         OnscreenText(
-            text=f"終了理由: {self.state.game_over_reason}",
-            pos=(0, 0.39),
-            scale=0.044,
+            text=self.state.game_over_reason,
+            pos=(0, 0.36),
+            scale=0.040,
             fg=(1.0, 0.78, 0.32, 1.0),
             align=TextNode.ACenter,
             font=self.font,
             parent=self.gameover_ui,
         )
 
-        desc = rating_description(self.state.rating_score)
-        rec_line = "★ 今回 NEW RECORD 達成！ ★\n" if self.state.new_record else ""
+        grade = rating_grade_from_score(self.state.rating_score)
+        rec_line = "★ NEW RECORD! ★\n" if self.state.new_record else ""
         summary = (
             f"{rec_line}"
-            f"歴代ハイスコア (最高記録): {self.high_score:,} pt\n"
-            f"今回の最高単発記録: {self.state.run_best_score:,} pt\n"
-            f"最終評価: {desc} [{self.state.rating_score:.0f} / 100]\n"
-            f"撃墜内訳: 墜落 {self.state.crashes} 機  /  不時着 {self.state.emergency_landings} 機  /  スルー {self.state.skipped_planes} 回\n"
-            f"合計死者数: {self.state.total_casualties:,} 名\n"
-            f"使用機体: {self.selected_bird.name_jp}  ({self.selected_bomb.name_jp})"
+            f"RANK　{grade}   |   HIGH SCORE　{self.high_score:,}\n"
+            f"今回最高　{self.state.run_best_score:,}   |   合計死者　{self.state.total_casualties:,} 名\n"
+            f"墜落 {self.state.crashes}　/　不時着 {self.state.emergency_landings}　/　スルー {self.state.skipped_planes}"
         )
         OnscreenText(
             text=summary,
-            pos=(0, 0.20),
-            scale=0.041,
+            pos=(0, 0.15),
+            scale=0.042,
             fg=(0.94, 0.96, 1.0, 1.0),
             align=TextNode.ACenter,
             font=self.font,
@@ -1045,15 +1059,15 @@ class BirdStrikerApp(ShowBase):
         )
 
         DirectButton(
-            text="ハンガーへ戻る (再出撃)",
+            text="タイトルへ",
             text_scale=0.046,
             text_font=self.font,
             text_fg=(0.04, 0.08, 0.10, 1.0),
             text_pos=(0, -0.012),
             relief=DGG.FLAT,
             frameColor=(0.35, 0.85, 1.0, 0.96),
-            frameSize=(-0.44, 0.44, -0.075, 0.075),
-            pos=(0, 0, -0.48),
+            frameSize=(-0.40, 0.40, -0.072, 0.072),
+            pos=(0, 0, -0.44),
             command=self.enter_hangar,
             parent=self.gameover_ui,
         )

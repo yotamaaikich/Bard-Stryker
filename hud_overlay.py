@@ -215,9 +215,9 @@ class GoggleHUD:
 
         # Bottom controls bar
         self.hint_text = OnscreenText(
-            text="マウス移動: 滑空操舵  |  左クリック長押し: ブースト(電力消費)  |  右クリック: 次の飛行機へスルー",
+            text="移動: 操舵  |  左長押し: ブースト  |  右クリック: スルー",
             pos=(0, -0.89),
-            scale=0.033,
+            scale=0.032,
             fg=(0.72, 0.84, 0.92, 0.85),
             shadow=(0, 0, 0, 0.9),
             align=TextNode.ACenter,
@@ -371,8 +371,7 @@ class GoggleHUD:
         desc = rating_description(state.rating_score)
         rec_tag = " ★新記録!" if state.new_record else ""
         self.top_text.setText(
-            f"HIGH SCORE: {state.high_score:,} pt{rec_tag}   |   今回最高: {state.run_best_score:,} pt\n"
-            f"評価: {desc} [{state.rating_score:.0f}/100]   |   "
+            f"HIGH SCORE: {state.high_score:,} pt{rec_tag}  |  評価: {desc} [{state.rating_score:.0f}]\n"
             f"墜落: {state.crashes}  不時着: {state.emergency_landings}  スルー: {state.skipped_planes}"
         )
 
@@ -382,16 +381,15 @@ class GoggleHUD:
         dz = target.pos[2] - state.pos[2]
         dist = (dx * dx + dy * dy + dz * dz) ** 0.5
         self.target_info_text.setText(
-            f"TARGET #{target.wave_index} [正面接近]\n"
-            f"{target.size.name_jp} ({target.passengers}名)\n"
-            f"高度: {target.altitude_m:.0f}m  距離: {dist:.0f}m\n"
+            f"#{target.wave_index} {target.size.name_jp} ({target.passengers}名)\n"
+            f"高度 {target.altitude_m:.0f}m / 距離 {dist:.0f}m\n"
             f"地形: {target.terrain.name_jp} (x{target.terrain.score_multiplier:.2f})\n"
             f"天候: {target.weather.name_jp} (x{target.weather.score_multiplier:.2f})"
         )
 
         if aimed_part is not None:
             self.aim_part_text.setText(
-                f"照準部位: {aimed_part.name_jp} (威力+{aimed_part.crash_bonus:.0f} / x{aimed_part.score_multiplier:.2f})"
+                f"照準: {aimed_part.name_jp} (x{aimed_part.score_multiplier:.2f})"
             )
         else:
             self.aim_part_text.setText("")
@@ -404,16 +402,16 @@ class GoggleHUD:
         )
         if aimed_part is not None:
             if outcome == "CRASH":
-                f_txt = f"予測: 墜落可能 ({est_power:.0f}/{req_power:.0f})"
+                f_txt = f"墜落可能 ({est_power:.0f}/{req_power:.0f})"
                 f_col = (0.30, 0.96, 0.62, 1.0)
             else:
-                f_txt = f"予測: 不時着注意 ({est_power:.0f}/{req_power:.0f})"
+                f_txt = f"不時着注意 ({est_power:.0f}/{req_power:.0f})"
                 f_col = (1.0, 0.72, 0.24, 1.0)
             self.live_scanner.set_highlighted_part(aimed_part.id, footer_override=f_txt, footer_color=f_col)
         else:
             self.live_scanner.set_highlighted_part(
                 None,
-                footer_override=f"スキャン中... 必要破壊力 {req_power:.0f}",
+                footer_override=f"必要破壊力: {req_power:.0f}",
                 footer_color=(0.65, 0.88, 1.0, 0.95),
             )
 
@@ -467,7 +465,7 @@ class GoggleHUD:
         if alert_msg:
             self.alert_text.setText(alert_msg)
         elif bat_ratio < 0.20:
-            self.alert_text.setText("⚠ BATTERY CRITICAL - バッテリー残量低下 ⚠")
+            self.alert_text.setText("⚠ バッテリー残量低下 ⚠")
         else:
             self.alert_text.setText("")
 
@@ -528,11 +526,11 @@ class AircraftAnalysisWidget:
             parent=self.root,
         )
 
-        title = "リアルタイム機体スキャン" if live_mode else "機体部位スキャン分析 (DAMAGE ANALYSIS)"
+        title = "機体スキャン" if live_mode else "機体部位スキャン"
         OnscreenText(
             text=title,
             pos=(0, 0.405),
-            scale=0.046 if live_mode else 0.034,
+            scale=0.046 if live_mode else 0.036,
             fg=(0.45, 0.92, 1.0, 1.0),
             align=TextNode.ACenter,
             font=font,
@@ -638,6 +636,6 @@ class AircraftAnalysisWidget:
         elif hit_part_id is not None:
             hit_spec = HIT_PART_SPECS[hit_part_id]
             self.footer_text.setText(
-                f"検出部位: 【{hit_spec.name_jp}】  威力+{hit_spec.crash_bonus:.0f}  倍率x{hit_spec.score_multiplier:.2f}"
+                f"命中: {hit_spec.name_jp}  (威力+{hit_spec.crash_bonus:.0f} / x{hit_spec.score_multiplier:.2f})"
             )
             self.footer_text.setFg((1.0, 0.65, 0.35, 1.0))

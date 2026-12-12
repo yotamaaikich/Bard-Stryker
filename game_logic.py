@@ -442,6 +442,7 @@ class FlightState:
     crashes: int = 0
     emergency_landings: int = 0
     skipped_planes: int = 0
+    birds_lost: int = 0
     total_casualties: int = 0
     turbulence_shake: float = 0.0
     is_boosting: bool = False
@@ -488,11 +489,11 @@ def rating_grade_from_score(rating_score: float) -> str:
 def rating_description(rating_score: float) -> str:
     grade = rating_grade_from_score(rating_score)
     labels = {
-        "S": "S (完璧な急所撃墜)",
+        "S": "S (完璧)",
         "A": "A (優秀)",
         "B": "B (標準)",
-        "C": "C (評価低下・要改善)",
-        "D": "D (不時着/回避過多・低評価)",
+        "C": "C (低下)",
+        "D": "D (低評価)",
     }
     return labels[grade]
 
@@ -800,13 +801,13 @@ def evaluate_strike(
         casualty_ratio = min(1.0, 0.72 + 0.04 * bomb_load.bomb_count + (part.score_multiplier - 1.0) * 0.25)
         outcome_mult = 1.25
         rating_delta = +8.0 + part.rating_bonus
-        rating_reason = f"墜落撃墜(+8) + 部位[{part.name_jp}](+{part.rating_bonus:.0f})"
+        rating_reason = f"墜落+8 / {part.name_jp}+{part.rating_bonus:.0f}"
     else:
         outcome = "EMERGENCY_LANDING"
         casualty_ratio = max(0.06, 0.12 + 0.025 * bomb_load.bomb_count)
         outcome_mult = 0.25
         rating_delta = -26.0  # Emergency landing heavily lowers evaluation
-        rating_reason = f"不時着(-26: 威力不足 {strike_power:.0f} < 必要 {target.size.crash_threshold:.0f})"
+        rating_reason = f"不時着-26 (威力{strike_power:.0f}<{target.size.crash_threshold:.0f})"
 
     casualties = max(1, int(round(target.passengers * casualty_ratio)))
     alt_mult = altitude_multiplier(target.altitude_m)

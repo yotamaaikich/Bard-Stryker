@@ -260,15 +260,23 @@ def test_panda3d_offscreen_smoke(tmp_path):
                 if app.mode == "STRIKE_RESULT":
                     break
             assert app.mode == "STRIKE_RESULT"
+            assert app.state.durability == 0.0
+            assert app.state.birds_lost == 1
             assert app.high_score == app.state.last_strike_score
             assert app.state.new_record is True
             assert hs_file.exists()
 
-            # Step sequential score calculation UI and continue
+            # Step sequential score calculation UI and continue -> replays 3P->1P transition!
             app._update_sequential_score_ui(1.0)
             app._on_result_action_click()  # fast-forward
             assert app.calc_t >= app.calc_duration
-            app._on_result_action_click()  # proceed
+            app._on_result_action_click()  # proceed with fresh bird
+            assert app.mode == "GOGGLE_TRANSITION"
+            assert app.state.durability == app.selected_bird.max_durability
+            for _ in range(50):
+                app._update_transition(0.05)
+                if app.mode == "FLIGHT":
+                    break
             assert app.mode == "FLIGHT"
 
         app.enter_hangar()
