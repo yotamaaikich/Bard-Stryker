@@ -290,7 +290,7 @@ class BirdStrikerApp(ShowBase):
             mayChange=True,
         )
 
-        # Top-Right TOP RECORD badge on Steps 1-4
+        # Best score indicator on equipment steps
         make_chamfered_panel(
             self.setup_chrome,
             left=0.92,
@@ -298,11 +298,11 @@ class BirdStrikerApp(ShowBase):
             bottom=0.76,
             top=0.88,
             chamfer=0.020,
-            fill_rgba=(0.02, 0.08, 0.16, 0.88),
-            border_rgba=(0.30, 0.84, 1.0, 0.88),
+            fill_rgba=(0.018, 0.030, 0.044, 0.91),
+            border_rgba=(0.29, 0.43, 0.51, 0.72),
         )
         OnscreenText(
-            text="■ TOP RECORD",
+            text="最高記録",
             pos=(0.96, 0.835),
             scale=0.022,
             fg=(0.64, 0.88, 1.0, 0.90),
@@ -322,7 +322,7 @@ class BirdStrikerApp(ShowBase):
             mayChange=True,
         )
 
-        # Bottom Left "戻る" + Bottom Right glowing "次へ / 出撃" chamfered buttons
+        # Previous / next controls for the equipment steps
         make_chamfered_button_bg(
             self.setup_chrome,
             left=-1.52,
@@ -330,11 +330,11 @@ class BirdStrikerApp(ShowBase):
             bottom=-0.84,
             top=-0.70,
             chamfer=0.028,
-            fill_rgba=(0.04, 0.12, 0.22, 0.88),
-            border_rgba=(0.28, 0.76, 0.96, 0.82),
+            fill_rgba=(0.025, 0.040, 0.052, 0.88),
+            border_rgba=(0.29, 0.43, 0.51, 0.68),
         )
         self.back_btn = DirectButton(
-            text="<<   戻る",
+            text="戻る",
             text_scale=0.036,
             text_font=self.font,
             text_fg=(0.88, 0.96, 1.0, 0.98),
@@ -354,11 +354,11 @@ class BirdStrikerApp(ShowBase):
             bottom=-0.84,
             top=-0.70,
             chamfer=0.030,
-            fill_rgba=(0.08, 0.42, 0.62, 0.92),
-            border_rgba=(0.45, 0.96, 1.0, 0.98),
+            fill_rgba=(0.055, 0.18, 0.24, 0.92),
+            border_rgba=(0.52, 0.72, 0.77, 0.90),
         )
         self.next_btn = DirectButton(
-            text="次へ決定  >>",
+            text="次へ",
             text_scale=0.040,
             text_font=self.font,
             text_fg=(0.98, 1.0, 1.0, 1.0),
@@ -373,28 +373,15 @@ class BirdStrikerApp(ShowBase):
 
         self.step_frames = [self.hangar_ui.attach_new_node(f"hangar_step_{i}") for i in range(5)]
 
-        # --- Step 0: Chamfered Title Screen (inspired by reference layout) ---
+        # --- Step 0: Keep the game identity, with the hangar scene visible around it. ---
         DirectFrame(
-            frameColor=(0.01, 0.04, 0.09, 0.32),
+            frameColor=(0.01, 0.025, 0.04, 0.16),
             frameSize=(-2.0, 2.0, -1.0, 1.0),
             parent=self.step_frames[0],
         )
         make_arcade_outer_frame(self.step_frames[0], aspect=aspect)
 
-        # Diagonal ///// corner accent ticks on Title screen
-        t_ticks = LineSegs("title_ticks")
-        t_ticks.set_thickness(2.6)
-        t_ticks.set_color(0.32, 0.88, 1.0, 0.78)
-        for ti in range(5):
-            tx = -1.48 + ti * 0.034
-            t_ticks.move_to(tx, 0, 0.855)
-            t_ticks.draw_to(tx + 0.022, 0, 0.895)
-            bx = 1.32 + ti * 0.034
-            t_ticks.move_to(bx, 0, -0.895)
-            t_ticks.draw_to(bx + 0.022, 0, -0.855)
-        self.step_frames[0].attach_new_node(t_ticks.create()).set_transparency(TransparencyAttrib.M_alpha)
-
-        # Top-Right Chamfered TOP RECORD badge
+        # Top-right record indicator uses the game's existing score data.
         make_chamfered_panel(
             self.step_frames[0],
             left=0.88,
@@ -402,11 +389,11 @@ class BirdStrikerApp(ShowBase):
             bottom=0.77,
             top=0.88,
             chamfer=0.020,
-            fill_rgba=(0.02, 0.08, 0.16, 0.88),
-            border_rgba=(0.30, 0.84, 1.0, 0.88),
+            fill_rgba=(0.018, 0.030, 0.044, 0.91),
+            border_rgba=(0.29, 0.43, 0.51, 0.72),
         )
         OnscreenText(
-            text="■ TOP RECORD:",
+            text="最高記録",
             pos=(0.92, 0.812),
             scale=0.025,
             fg=(0.68, 0.90, 1.0, 0.92),
@@ -426,158 +413,117 @@ class BirdStrikerApp(ShowBase):
             mayChange=True,
         )
 
-        # Centered Radar Ring + Wing Crest behind Title
-        radar = LineSegs("title_radar")
-        radar.set_thickness(1.5)
-        radar.set_color(0.32, 0.80, 1.0, 0.36)
-        cx_r, cz_r = 0.0, 0.56
-        for rad in (0.24, 0.33):
-            for seg in range(49):
-                a = (seg / 48.0) * math.tau
-                px = cx_r + math.cos(a) * rad
-                pz = cz_r + math.sin(a) * rad
-                if seg == 0:
-                    radar.move_to(px, 0, pz)
-                else:
-                    radar.draw_to(px, 0, pz)
-        for ang_deg in range(0, 360, 45):
-            ar = math.radians(ang_deg)
-            r0 = 0.21 if ang_deg % 90 == 0 else 0.30
-            r1 = 0.39 if ang_deg % 90 == 0 else 0.35
-            radar.move_to(cx_r + math.cos(ar) * r0, 0, cz_r + math.sin(ar) * r0)
-            radar.draw_to(cx_r + math.cos(ar) * r1, 0, cz_r + math.sin(ar) * r1)
-        self.step_frames[0].attach_new_node(radar.create()).set_transparency(TransparencyAttrib.M_alpha)
-
         OnscreenText(
             text="BIRD STRIKER",
-            pos=(0, 0.53),
-            scale=0.128,
+            pos=(-1.50, 0.77),
+            scale=0.070,
             fg=(0.98, 0.99, 1.0, 1.0),
-            shadow=(0.03, 0.14, 0.28, 0.98),
-            align=TextNode.ACenter,
-            font=self.font,
-            parent=self.step_frames[0],
-        )
-        div_ls = LineSegs("title_sub_lines")
-        div_ls.set_thickness(1.8)
-        div_ls.set_color(0.38, 0.88, 1.0, 0.82)
-        div_ls.move_to(-0.52, 0, 0.46)
-        div_ls.draw_to(-0.24, 0, 0.46)
-        div_ls.move_to(0.24, 0, 0.46)
-        div_ls.draw_to(0.52, 0, 0.46)
-        self.step_frames[0].attach_new_node(div_ls.create()).set_transparency(TransparencyAttrib.M_alpha)
-        OnscreenText(
-            text="VR REMOTE INTERCEPT",
-            pos=(0, 0.445),
-            scale=0.028,
-            fg=(0.74, 0.94, 1.0, 0.96),
-            align=TextNode.ACenter,
+            shadow=(0.02, 0.06, 0.10, 0.90),
+            align=TextNode.ALeft,
             font=self.font,
             parent=self.step_frames[0],
         )
         OnscreenText(
-            text="VRで機械の鳥を遠隔操作し、上空の標的へ向かえ。",
-            pos=(0, 0.365),
-            scale=0.032,
-            fg=(0.88, 0.95, 1.0, 0.95),
-            shadow=(0, 0, 0, 0.9),
-            align=TextNode.ACenter,
+            text="機体と装備を選択して出撃",
+            pos=(-1.48, 0.70),
+            scale=0.026,
+            fg=(0.68, 0.76, 0.79, 0.96),
+            align=TextNode.ALeft,
             font=self.font,
             parent=self.step_frames[0],
         )
 
-        # Primary Chamfered Glowing GAME START pill
+        # Primary action, subdued so the hangar model remains the focal point.
         make_chamfered_button_bg(
             self.step_frames[0],
-            left=-0.46,
-            right=0.46,
-            bottom=0.145,
-            top=0.275,
-            chamfer=0.034,
-            fill_rgba=(0.08, 0.46, 0.68, 0.88),
-            border_rgba=(0.48, 0.96, 1.0, 0.98),
+            left=-1.52,
+            right=-0.74,
+            bottom=0.40,
+            top=0.53,
+            chamfer=0.026,
+            fill_rgba=(0.055, 0.18, 0.24, 0.92),
+            border_rgba=(0.48, 0.70, 0.76, 0.90),
         )
         self.start_tap_btn = DirectButton(
-            text="G A M E   S T A R T",
-            text_scale=0.048,
+            text="出撃準備",
+            text_scale=0.038,
             text_font=self.font,
             text_fg=(0.98, 1.0, 1.0, 1.0),
-            text_shadow=(0.04, 0.16, 0.30, 0.95),
-            text_pos=(0, -0.014),
+            text_shadow=(0.02, 0.08, 0.12, 0.88),
+            text_pos=(0, -0.010),
             relief=DGG.FLAT,
             frameColor=(0.0, 0.0, 0.0, 0.0),
-            frameSize=(-0.46, 0.46, -0.065, 0.065),
-            pos=(0, 0, 0.21),
+            frameSize=(-0.39, 0.39, -0.065, 0.065),
+            pos=(-1.13, 0, 0.465),
             command=self._next_hangar_step,
             parent=self.step_frames[0],
         )
 
-        # Sleek Centered Submenu Rows
+        # Plain Japanese labels point to the existing screens and actions.
         menu_items = [
-            ("BIRD SELECT", 0.06, lambda: self._jump_to_step(1)),
-            ("HOW TO PLAY", -0.04, self._toggle_intro_briefing),
-            ("OPTIONS", -0.14, self._toggle_options_popup),
-            ("RECORDS", -0.24, self._toggle_records_popup),
-            ("EXIT", -0.34, self.userExit),
+            ("機体選択", 0.23, lambda: self._jump_to_step(1)),
+            ("操作方法", 0.09, self._toggle_intro_briefing),
+            ("設定", -0.05, self._toggle_options_popup),
+            ("記録", -0.19, self._toggle_records_popup),
+            ("終了", -0.33, self.userExit),
         ]
         m_ls = LineSegs("menu_dividers")
-        m_ls.set_color(0.45, 0.84, 1.0, 0.35)
+        m_ls.set_color(0.36, 0.48, 0.53, 0.32)
         for label, mz, cmd in menu_items:
             DirectButton(
                 text=label,
                 text_scale=0.034,
                 text_font=self.font,
-                text_fg=(0.90, 0.96, 1.0, 0.94),
-                text_shadow=(0, 0, 0, 0.92),
+                text_fg=(0.83, 0.88, 0.90, 0.96),
+                text_shadow=(0, 0, 0, 0.88),
                 text_pos=(0, -0.010),
                 relief=DGG.FLAT,
                 frameColor=(0.0, 0.0, 0.0, 0.0),
-                frameSize=(-0.28, 0.28, -0.040, 0.040),
-                pos=(0, 0, mz),
+                frameSize=(-0.36, 0.36, -0.045, 0.045),
+                pos=(-1.13, 0, mz),
                 command=cmd,
                 parent=self.step_frames[0],
             )
-            m_ls.move_to(-0.24, 0, mz - 0.046)
-            m_ls.draw_to(0.24, 0, mz - 0.046)
+            m_ls.move_to(-1.48, 0, mz - 0.053)
+            m_ls.draw_to(-0.78, 0, mz - 0.053)
         self.step_frames[0].attach_new_node(m_ls.create()).set_transparency(TransparencyAttrib.M_alpha)
 
-        # Left Chamfered HOW TO PLAY Popup Modal (initially hidden on Title or toggled!)
+        # Help, records, and settings share the right-side information area.
         self.intro_briefing_card = make_chamfered_panel(
             self.step_frames[0],
-            left=-1.56,
-            right=-0.72,
-            bottom=-0.10,
+            left=0.72,
+            right=1.56,
+            bottom=-0.55,
             top=0.68,
             chamfer=0.028,
-            fill_rgba=(0.02, 0.07, 0.14, 0.92),
-            border_rgba=(0.30, 0.84, 1.0, 0.88),
+            fill_rgba=(0.018, 0.030, 0.044, 0.94),
+            border_rgba=(0.29, 0.43, 0.51, 0.72),
             header_height=0.078,
-            header_title="HOW TO PLAY",
+            header_title="操作方法",
             font=self.font,
             title_scale=0.032,
         )
         OnscreenText(
             text=(
-                "VRゴーグルで機械の鳥を操り、\n"
-                "正面から来る旅客機を撃墜せよ。\n\n"
-                "・マウス移動　：滑空・旋回操舵\n"
-                "・左クリック　：ブースト (電力消費)\n"
-                "・右クリック　：スルー (乱気流注意)\n\n"
-                "・急所命中　　：「墜落」ボーナス\n"
-                "・威力不足　　：「不時着」評価低下\n\n"
-                "※1突撃で機体は大破し、\n"
-                "　リザルト後にタイトルへ戻ります。"
+                "マウスで鳥型機を操り、旅客機の急所を狙います。\n\n"
+                "・マウス移動：滑空・旋回\n"
+                "・左クリック長押し：ブースト（電力消費）\n"
+                "・右クリック：旅客機をスルーして次へ\n\n"
+                "急所に当てると墜落ボーナス。\n"
+                "威力不足の場合は不時着扱いです。\n\n"
+                "出撃ごとに機体は大破します。\n"
+                "結果画面から格納庫へ戻れます。"
             ),
-            pos=(-1.51, 0.52),
-            scale=0.027,
-            fg=(0.88, 0.95, 1.0, 0.96),
+            pos=(0.78, 0.52),
+            scale=0.026,
+            fg=(0.80, 0.86, 0.88, 0.97),
             align=TextNode.ALeft,
             font=self.font,
             parent=self.intro_briefing_card,
         )
         self.intro_briefing_card.hide()
 
-        # Right Chamfered RECORDS Popup
+        # Records popup
         self.records_popup = make_chamfered_panel(
             self.step_frames[0],
             left=0.72,
@@ -585,18 +531,18 @@ class BirdStrikerApp(ShowBase):
             bottom=0.08,
             top=0.68,
             chamfer=0.028,
-            fill_rgba=(0.02, 0.07, 0.14, 0.92),
-            border_rgba=(0.30, 0.84, 1.0, 0.88),
+            fill_rgba=(0.018, 0.030, 0.044, 0.94),
+            border_rgba=(0.29, 0.43, 0.51, 0.72),
             header_height=0.078,
-            header_title="機体別ハイスコア",
+            header_title="機体別記録",
             font=self.font,
             title_scale=0.032,
         )
         self.records_popup_text = OnscreenText(
             text="",
             pos=(0.78, 0.50),
-            scale=0.030,
-            fg=(0.90, 0.97, 1.0, 0.96),
+            scale=0.029,
+            fg=(0.82, 0.88, 0.90, 0.96),
             align=TextNode.ALeft,
             font=self.font,
             parent=self.records_popup,
@@ -604,7 +550,7 @@ class BirdStrikerApp(ShowBase):
         )
         self.records_popup.hide()
 
-        # Right Chamfered OPTIONS Popup
+        # Settings popup
         self.options_popup = make_chamfered_panel(
             self.step_frames[0],
             left=0.72,
@@ -612,10 +558,10 @@ class BirdStrikerApp(ShowBase):
             bottom=0.28,
             top=0.68,
             chamfer=0.028,
-            fill_rgba=(0.02, 0.07, 0.14, 0.92),
-            border_rgba=(0.30, 0.84, 1.0, 0.88),
+            fill_rgba=(0.018, 0.030, 0.044, 0.94),
+            border_rgba=(0.29, 0.43, 0.51, 0.72),
             header_height=0.078,
-            header_title="OPTIONS",
+            header_title="設定",
             font=self.font,
             title_scale=0.032,
         )
@@ -626,8 +572,8 @@ class BirdStrikerApp(ShowBase):
             bottom=0.38,
             top=0.50,
             chamfer=0.020,
-            fill_rgba=(0.06, 0.24, 0.38, 0.92),
-            border_rgba=(0.35, 0.88, 1.0, 0.90),
+            fill_rgba=(0.055, 0.18, 0.24, 0.92),
+            border_rgba=(0.44, 0.67, 0.74, 0.86),
         )
         self.invert_btn = DirectButton(
             text="マウス上下反転: OFF",
@@ -652,10 +598,10 @@ class BirdStrikerApp(ShowBase):
             bottom=-0.62,
             top=0.64,
             chamfer=0.030,
-            fill_rgba=(0.02, 0.07, 0.14, 0.88),
-            border_rgba=(0.30, 0.84, 1.0, 0.88),
+            fill_rgba=(0.018, 0.030, 0.044, 0.91),
+            border_rgba=(0.29, 0.43, 0.51, 0.72),
             header_height=0.078,
-            header_title="機体選択 / BIRD SELECT",
+            header_title="機体選択",
             font=self.font,
             title_scale=0.031,
         )
@@ -682,7 +628,7 @@ class BirdStrikerApp(ShowBase):
                 text=bird_codes[idx],
                 pos=(-0.34, 0.055),
                 scale=0.024,
-                fg=(0.55, 0.90, 1.0, 0.94),
+                fg=(0.54, 0.71, 0.77, 0.94),
                 align=TextNode.ALeft,
                 font=self.font,
                 parent=btn,
@@ -719,10 +665,10 @@ class BirdStrikerApp(ShowBase):
             bottom=-0.62,
             top=0.64,
             chamfer=0.030,
-            fill_rgba=(0.02, 0.07, 0.14, 0.88),
-            border_rgba=(0.30, 0.84, 1.0, 0.88),
+            fill_rgba=(0.018, 0.030, 0.044, 0.91),
+            border_rgba=(0.29, 0.43, 0.51, 0.72),
             header_height=0.078,
-            header_title="爆弾搭載 / PAYLOAD",
+            header_title="爆弾搭載",
             font=self.font,
             title_scale=0.031,
         )
@@ -756,7 +702,7 @@ class BirdStrikerApp(ShowBase):
                 text=f"破壊力 {bm.destructive_power:.0f}   /   消費倍率 ×{bm.energy_multiplier:.2f}",
                 pos=(-0.34, -0.052),
                 scale=0.023,
-                fg=(0.76, 0.90, 1.0, 0.90),
+                fg=(0.70, 0.79, 0.82, 0.94),
                 align=TextNode.ALeft,
                 font=self.font,
                 parent=btn,
@@ -771,10 +717,10 @@ class BirdStrikerApp(ShowBase):
             bottom=-0.62,
             top=0.64,
             chamfer=0.030,
-            fill_rgba=(0.02, 0.07, 0.14, 0.88),
-            border_rgba=(0.30, 0.84, 1.0, 0.88),
+            fill_rgba=(0.018, 0.030, 0.044, 0.91),
+            border_rgba=(0.29, 0.43, 0.51, 0.72),
             header_height=0.078,
-            header_title="電力設定 / BATTERY",
+            header_title="電力設定",
             font=self.font,
             title_scale=0.031,
         )
@@ -825,10 +771,10 @@ class BirdStrikerApp(ShowBase):
             bottom=-0.62,
             top=0.64,
             chamfer=0.030,
-            fill_rgba=(0.02, 0.07, 0.14, 0.88),
-            border_rgba=(0.30, 0.84, 1.0, 0.88),
+            fill_rgba=(0.018, 0.030, 0.044, 0.91),
+            border_rgba=(0.29, 0.43, 0.51, 0.72),
             header_height=0.078,
-            header_title="出撃装備確認 / BRIEF",
+            header_title="出撃装備確認",
             font=self.font,
             title_scale=0.031,
         )
@@ -903,10 +849,10 @@ class BirdStrikerApp(ShowBase):
     def _refresh_hangar_ui(self):
         step_titles = [
             "タイトル",
-            "// 01  機体選択  /  BIRD SELECT",
-            "// 02  爆弾搭載  /  PAYLOAD",
-            "// 03  電力設定  /  BATTERY",
-            "// 04  出撃確認  /  LAUNCH BRIEF",
+            "01  機体選択",
+            "02  爆弾搭載",
+            "03  電力設定",
+            "04  出撃確認",
         ]
         labels = ["01 機体", "02 爆弾", "03 電力", "04 出撃"]
         banner = "   ─   ".join(
@@ -928,15 +874,15 @@ class BirdStrikerApp(ShowBase):
         else:
             self.setup_chrome.show()
             self.back_btn.show()
-            # Frame center mechanical bird heroically on pedestal between left & right UI cards
+            # Keep the selected bird centered between the information cards.
             self.cam.set_pos(0.25, 2.25, 2.34)
             self.cam.look_at(0.80, 6.2, 1.88)
             if self.hangar_step == 1:
-                self.next_btn["text"] = "この機体で決定  >>"
+                self.next_btn["text"] = "この機体に決定"
             elif self.hangar_step == 4:
-                self.next_btn["text"] = "VR接続 ・ 出撃  >>"
+                self.next_btn["text"] = "出撃する"
             else:
-                self.next_btn["text"] = "次へ決定  >>"
+                self.next_btn["text"] = "次へ"
 
         def _draw_row_bg(holder: NodePath, cz: float, active: bool, half_h: float = 0.11):
             holder.node().removeAllChildren()
@@ -947,15 +893,15 @@ class BirdStrikerApp(ShowBase):
                 bottom=cz - half_h,
                 top=cz + half_h,
                 chamfer=0.020,
-                fill_rgba=(0.08, 0.34, 0.54, 0.90) if active else (0.03, 0.08, 0.16, 0.72),
-                border_rgba=(0.45, 0.95, 1.0, 0.98) if active else (0.20, 0.52, 0.72, 0.45),
+                fill_rgba=(0.055, 0.18, 0.24, 0.92) if active else (0.018, 0.030, 0.044, 0.80),
+                border_rgba=(0.52, 0.72, 0.77, 0.90) if active else (0.24, 0.35, 0.40, 0.48),
             )
             if active:
                 OnscreenText(
-                    text=">>",
+                    text="›",
                     pos=(-0.81, cz - 0.012),
                     scale=0.030,
-                    fg=(0.55, 0.98, 1.0, 1.0),
+                    fg=(0.53, 0.75, 0.80, 0.96),
                     align=TextNode.ARight,
                     font=self.font,
                     parent=holder,
@@ -964,7 +910,7 @@ class BirdStrikerApp(ShowBase):
         for i in range(len(self.bird_buttons)):
             b_spec = BIRD_SPECS[i]
             b_hs = self.high_scores.get(b_spec.id, 0)
-            self.bird_hs_texts[i].setText(f"HIGH SCORE  {b_hs:,} pt")
+            self.bird_hs_texts[i].setText(f"最高記録  {b_hs:,} pt")
             _draw_row_bg(self.bird_bg_nodes[i], 0.41 - i * 0.28, i == self.bird_idx, half_h=0.115)
 
         for i in range(len(self.bomb_buttons)):
@@ -996,8 +942,8 @@ class BirdStrikerApp(ShowBase):
             bottom=-0.62,
             top=0.64,
             chamfer=0.030,
-            fill_rgba=(0.02, 0.07, 0.14, 0.88),
-            border_rgba=(0.30, 0.84, 1.0, 0.88),
+            fill_rgba=(0.018, 0.030, 0.044, 0.91),
+            border_rgba=(0.29, 0.43, 0.51, 0.72),
             header_height=0.078,
             header_title=bird_codes.get(b.id, b.id),
             font=self.font,
@@ -1016,15 +962,15 @@ class BirdStrikerApp(ShowBase):
             text=f"{b.description}\n記録: {self.current_high_score:,} pt",
             pos=(0.78, 0.39),
             scale=0.026,
-            fg=(0.78, 0.92, 1.0, 0.94),
+            fg=(0.70, 0.79, 0.82, 0.94),
             align=TextNode.ALeft,
             font=self.font,
             parent=self.bird_spec_panel,
         )
         make_segmented_stat_bar(self.bird_spec_panel, 0.78, 0.20, 0.70, "最高速度", b.base_speed / 65.0, self.font)
-        make_segmented_stat_bar(self.bird_spec_panel, 0.78, 0.08, 0.70, "耐久装甲", b.max_durability / 170.0, self.font, (0.34, 0.96, 0.65, 0.95))
+        make_segmented_stat_bar(self.bird_spec_panel, 0.78, 0.08, 0.70, "耐久装甲", b.max_durability / 170.0, self.font, (0.43, 0.68, 0.63, 0.92))
         make_segmented_stat_bar(self.bird_spec_panel, 0.78, -0.04, 0.70, "旋回機動", b.turn_rate / 100.0, self.font)
-        make_segmented_stat_bar(self.bird_spec_panel, 0.78, -0.16, 0.70, "省エネ性", 1.45 - b.energy_efficiency, self.font, (1.0, 0.82, 0.30, 0.95))
+        make_segmented_stat_bar(self.bird_spec_panel, 0.78, -0.16, 0.70, "省エネ性", 1.45 - b.energy_efficiency, self.font, (0.72, 0.67, 0.46, 0.92))
 
         self.bomb_spec_panel.node().removeAllChildren()
         make_chamfered_panel(
@@ -1034,10 +980,10 @@ class BirdStrikerApp(ShowBase):
             bottom=-0.62,
             top=0.64,
             chamfer=0.030,
-            fill_rgba=(0.02, 0.07, 0.14, 0.88),
-            border_rgba=(0.30, 0.84, 1.0, 0.88),
+            fill_rgba=(0.018, 0.030, 0.044, 0.91),
+            border_rgba=(0.29, 0.43, 0.51, 0.72),
             header_height=0.078,
-            header_title="爆弾スペック / PAYLOAD",
+            header_title="搭載爆弾",
             font=self.font,
             title_scale=0.031,
         )
@@ -1059,13 +1005,13 @@ class BirdStrikerApp(ShowBase):
             ),
             pos=(0.78, 0.38),
             scale=0.026,
-            fg=(0.78, 0.92, 1.0, 0.94),
+            fg=(0.70, 0.79, 0.82, 0.94),
             align=TextNode.ALeft,
             font=self.font,
             parent=self.bomb_spec_panel,
         )
-        make_segmented_stat_bar(self.bomb_spec_panel, 0.78, 0.12, 0.70, "破壊威力", bm.destructive_power / 135.0, self.font, (1.0, 0.42, 0.24, 0.96))
-        make_segmented_stat_bar(self.bomb_spec_panel, 0.78, -0.02, 0.70, "消費負荷", bm.energy_multiplier / 1.9, self.font, (1.0, 0.80, 0.28, 0.96))
+        make_segmented_stat_bar(self.bomb_spec_panel, 0.78, 0.12, 0.70, "破壊威力", bm.destructive_power / 135.0, self.font, (0.70, 0.49, 0.38, 0.92))
+        make_segmented_stat_bar(self.bomb_spec_panel, 0.78, -0.02, 0.70, "消費負荷", bm.energy_multiplier / 1.9, self.font, (0.72, 0.67, 0.46, 0.92))
 
         self.battery_spec_panel.node().removeAllChildren()
         make_chamfered_panel(
@@ -1075,10 +1021,10 @@ class BirdStrikerApp(ShowBase):
             bottom=-0.62,
             top=0.64,
             chamfer=0.030,
-            fill_rgba=(0.02, 0.07, 0.14, 0.88),
-            border_rgba=(0.30, 0.84, 1.0, 0.88),
+            fill_rgba=(0.018, 0.030, 0.044, 0.91),
+            border_rgba=(0.29, 0.43, 0.51, 0.72),
             header_height=0.078,
-            header_title="バッテリースペック / BATTERY",
+            header_title="電力設定",
             font=self.font,
             title_scale=0.031,
         )
@@ -1100,12 +1046,12 @@ class BirdStrikerApp(ShowBase):
             ),
             pos=(0.78, 0.38),
             scale=0.026,
-            fg=(0.78, 0.92, 1.0, 0.94),
+            fg=(0.70, 0.79, 0.82, 0.94),
             align=TextNode.ALeft,
             font=self.font,
             parent=self.battery_spec_panel,
         )
-        make_segmented_stat_bar(self.battery_spec_panel, 0.78, 0.12, 0.70, "電力容量", bat.capacity / 190.0, self.font, (0.28, 0.94, 0.62, 0.96))
+        make_segmented_stat_bar(self.battery_spec_panel, 0.78, 0.12, 0.70, "電力容量", bat.capacity / 190.0, self.font, (0.43, 0.68, 0.63, 0.92))
         make_segmented_stat_bar(self.battery_spec_panel, 0.78, -0.02, 0.70, "スコア補正", bat.score_bonus / 1.25, self.font)
 
         self.summary_text.setText(
@@ -1125,19 +1071,19 @@ class BirdStrikerApp(ShowBase):
             bottom=-0.62,
             top=0.64,
             chamfer=0.030,
-            fill_rgba=(0.02, 0.07, 0.14, 0.88),
-            border_rgba=(0.30, 0.84, 1.0, 0.88),
+            fill_rgba=(0.018, 0.030, 0.044, 0.91),
+            border_rgba=(0.29, 0.43, 0.51, 0.72),
             header_height=0.078,
-            header_title="総合出撃ステータス / READY",
+            header_title="出撃装備",
             font=self.font,
             title_scale=0.031,
         )
-        make_segmented_stat_bar(self.confirm_spec_panel, 0.78, 0.38, 0.70, "総合威力", bm.destructive_power / 135.0, self.font, (1.0, 0.42, 0.24, 0.96))
-        make_segmented_stat_bar(self.confirm_spec_panel, 0.78, 0.24, 0.70, "耐久装甲", b.max_durability / 170.0, self.font, (0.34, 0.96, 0.65, 0.95))
+        make_segmented_stat_bar(self.confirm_spec_panel, 0.78, 0.38, 0.70, "総合威力", bm.destructive_power / 135.0, self.font, (0.70, 0.49, 0.38, 0.92))
+        make_segmented_stat_bar(self.confirm_spec_panel, 0.78, 0.24, 0.70, "耐久装甲", b.max_durability / 170.0, self.font, (0.43, 0.68, 0.63, 0.92))
         make_segmented_stat_bar(self.confirm_spec_panel, 0.78, 0.10, 0.70, "最高速度", b.base_speed / 65.0, self.font)
-        make_segmented_stat_bar(self.confirm_spec_panel, 0.78, -0.04, 0.70, "航続時間", est_glide_sec / 35.0, self.font, (0.28, 0.94, 0.62, 0.96))
+        make_segmented_stat_bar(self.confirm_spec_panel, 0.78, -0.04, 0.70, "航続時間", est_glide_sec / 35.0, self.font, (0.43, 0.68, 0.63, 0.92))
         OnscreenText(
-            text="右下の「VR接続 ・ 出撃 >>」で\n3人称格納庫発進→1人称鳥視点へ移行します。",
+            text="装備を確定して出撃します。\n飛行中は鳥の視点に切り替わります。",
             pos=(0.78, -0.26),
             scale=0.025,
             fg=(0.68, 0.92, 1.0, 0.92),
@@ -1428,10 +1374,10 @@ class BirdStrikerApp(ShowBase):
         self.calc_t = 0.0
 
         is_crash = result.outcome == "CRASH"
-        sub_title = "墜 落 成 功" if is_crash else "不 時 着"
-        sub_col = (1.0, 0.86, 0.44, 1.0) if is_crash else (1.0, 0.56, 0.22, 1.0)
+        sub_title = "墜落成功" if is_crash else "不時着"
+        sub_col = (0.82, 0.70, 0.43, 1.0) if is_crash else (0.84, 0.48, 0.30, 1.0)
 
-        # Translucent dark blue overlay over 3D crash scene + chamfered sci-fi frame & radar circles
+        # Keep the crash scene visible beneath a restrained result layer.
         DirectFrame(
             frameColor=(0.01, 0.05, 0.11, 0.64),
             frameSize=(-2.0, 2.0, -1.0, 1.0),
@@ -1439,20 +1385,20 @@ class BirdStrikerApp(ShowBase):
         )
         make_arcade_outer_frame(self.result_ui, aspect=self.getAspectRatio())
 
-        # Header: BIRD STRIKER / RESULT / 墜落成功 with flanking gold lines
+        # Game title, result heading, and outcome status
         OnscreenText(
-            text="≡   B I R D   S T R I K E R   ≡",
+            text="BIRD STRIKER",
             pos=(0.0, 0.875),
             scale=0.025,
-            fg=(0.56, 0.88, 1.0, 0.90),
+            fg=(0.65, 0.76, 0.80, 0.92),
             align=TextNode.ACenter,
             font=self.font,
             parent=self.result_ui,
         )
         OnscreenText(
-            text="R E S U L T",
+            text="結果",
             pos=(0.0, 0.768),
-            scale=0.100,
+            scale=0.076,
             fg=(0.96, 0.99, 1.0, 1.0),
             shadow=(0.04, 0.16, 0.30, 0.95),
             align=TextNode.ACenter,
@@ -1522,8 +1468,8 @@ class BirdStrikerApp(ShowBase):
             bottom=-0.04,
             top=0.515,
             chamfer=0.026,
-            fill_rgba=(0.02, 0.07, 0.14, 0.88),
-            border_rgba=(0.30, 0.84, 1.0, 0.88),
+            fill_rgba=(0.018, 0.030, 0.044, 0.91),
+            border_rgba=(0.29, 0.43, 0.51, 0.72),
             header_height=0.088,
             header_title="撃墜ボーナス",
             font=self.font,
@@ -1564,7 +1510,7 @@ class BirdStrikerApp(ShowBase):
                 text="",
                 pos=(1.28, rz),
                 scale=0.030,
-                fg=(0.48, 0.94, 1.0, 1.0),
+                fg=(0.53, 0.75, 0.80, 0.96),
                 align=TextNode.ARight,
                 font=self.font,
                 parent=self.result_ui,
@@ -1574,7 +1520,7 @@ class BirdStrikerApp(ShowBase):
             self.bonus_row_vals.append(val)
         self.result_ui.attach_new_node(r_ls.create()).set_transparency(TransparencyAttrib.M_alpha)
 
-        # Bottom Signature Chamfered Score Banner ("// スコア合計 + RANK + Score + // 機体ハイスコア")
+        # Bottom score summary card
         make_chamfered_panel(
             self.result_ui,
             left=-0.40,
@@ -1582,8 +1528,8 @@ class BirdStrikerApp(ShowBase):
             bottom=-0.56,
             top=-0.10,
             chamfer=0.030,
-            fill_rgba=(0.02, 0.07, 0.14, 0.90),
-            border_rgba=(0.32, 0.86, 1.0, 0.90),
+            fill_rgba=(0.018, 0.030, 0.044, 0.92),
+            border_rgba=(0.29, 0.43, 0.51, 0.74),
             header_height=0.082,
             header_title="スコア合計",
             font=self.font,
@@ -1598,13 +1544,12 @@ class BirdStrikerApp(ShowBase):
         d_ls.draw_to(1.27, 0, -0.43)
         self.result_ui.attach_new_node(d_ls.create()).set_transparency(TransparencyAttrib.M_alpha)
 
-        # Diagonal // beside 機体ハイスコア
+        # Small marker beside the aircraft record
         hs_ls = LineSegs("hs_slashes")
-        hs_ls.set_thickness(2.2)
-        hs_ls.set_color(0.32, 0.92, 1.0, 0.95)
-        for sx in (0.54, 0.556):
-            hs_ls.move_to(sx, 0, -0.502)
-            hs_ls.draw_to(sx + 0.010, 0, -0.482)
+        hs_ls.set_thickness(1.6)
+        hs_ls.set_color(0.42, 0.63, 0.68, 0.82)
+        hs_ls.move_to(0.54, 0, -0.506)
+        hs_ls.draw_to(0.54, 0, -0.482)
         self.result_ui.attach_new_node(hs_ls.create()).set_transparency(TransparencyAttrib.M_alpha)
 
         OnscreenText(
@@ -1627,9 +1572,9 @@ class BirdStrikerApp(ShowBase):
             mayChange=True,
         )
 
-        # Center RANK badge inside radar ring
+        # Rating beside the total score
         OnscreenText(
-            text="RANK",
+            text="評価",
             pos=(0.04, -0.39),
             scale=0.036,
             fg=(0.78, 0.94, 1.0, 0.95),
@@ -1642,7 +1587,7 @@ class BirdStrikerApp(ShowBase):
             text="...",
             pos=(0.20, -0.415),
             scale=0.22,
-            fg=(0.35, 0.92, 1.0, 1.0),
+            fg=(0.58, 0.76, 0.80, 1.0),
             shadow=(0.02, 0.06, 0.14, 0.98),
             align=TextNode.ACenter,
             font=self.font,
@@ -1650,7 +1595,7 @@ class BirdStrikerApp(ShowBase):
             mayChange=True,
         )
 
-        # Big Right Score + NEW RECORD badge
+        # Total score and record update marker
         self.calc_total_np = OnscreenText(
             text="0",
             pos=(1.27, -0.355),
@@ -1669,11 +1614,11 @@ class BirdStrikerApp(ShowBase):
             bottom=-0.27,
             top=-0.205,
             chamfer=0.012,
-            fill_rgba=(0.90, 0.24, 0.06, 0.96),
-            border_rgba=(1.0, 0.78, 0.35, 0.95),
+            fill_rgba=(0.22, 0.16, 0.09, 0.92),
+            border_rgba=(0.67, 0.55, 0.36, 0.84),
         )
         self.new_record_text = OnscreenText(
-            text="NEW RECORD",
+            text="記録更新",
             pos=(0.67, -0.248),
             scale=0.027,
             fg=(1.0, 0.96, 0.85, 1.0),
@@ -1684,7 +1629,7 @@ class BirdStrikerApp(ShowBase):
         )
         self.new_record_frame.hide()
 
-        # Bottom-Right Glowing Chamfered Action Button ("スキップ >>" -> "タイトルへ戻る >>")
+        # Bottom-right action button
         make_chamfered_panel(
             self.result_ui,
             left=0.60,
@@ -1692,11 +1637,11 @@ class BirdStrikerApp(ShowBase):
             bottom=-0.77,
             top=-0.635,
             chamfer=0.032,
-            fill_rgba=(0.08, 0.40, 0.56, 0.92),
-            border_rgba=(0.45, 0.95, 1.0, 0.98),
+            fill_rgba=(0.055, 0.18, 0.24, 0.92),
+            border_rgba=(0.52, 0.72, 0.77, 0.90),
         )
         self.result_action_btn = DirectButton(
-            text="スキップ  >>",
+            text="スキップ",
             text_scale=0.040,
             text_font=self.font,
             text_fg=(0.96, 0.99, 1.0, 1.0),
@@ -1776,9 +1721,9 @@ class BirdStrikerApp(ShowBase):
 
         if self.result_action_btn is not None:
             if self.calc_t >= self.calc_duration:
-                self.result_action_btn["text"] = "タイトルへ戻る  >>"
+                self.result_action_btn["text"] = "タイトルへ戻る"
             else:
-                self.result_action_btn["text"] = "スキップ  >>"
+                self.result_action_btn["text"] = "スキップ"
 
     def _continue_after_strike(self, skip_transition: bool = False):
         self.result_ui.node().removeAllChildren()
@@ -1830,20 +1775,20 @@ class BirdStrikerApp(ShowBase):
             bottom=-0.62,
             top=0.62,
             chamfer=0.036,
-            fill_rgba=(0.04, 0.05, 0.10, 0.92),
-            border_rgba=(1.0, 0.34, 0.28, 0.90),
+            fill_rgba=(0.018, 0.030, 0.044, 0.94),
+            border_rgba=(0.48, 0.34, 0.32, 0.78),
             header_height=0.085,
-            header_fill=(0.38, 0.08, 0.08, 0.92),
-            header_title="MISSION TERMINATED",
+            header_fill=(0.13, 0.07, 0.07, 0.94),
+            header_title="今回の記録",
             font=self.font,
             title_scale=0.034,
         )
 
         OnscreenText(
-            text="GAME OVER",
+            text="飛行終了",
             pos=(0, 0.38),
-            scale=0.095,
-            fg=(1.0, 0.28, 0.24, 1.0),
+            scale=0.082,
+            fg=(0.84, 0.39, 0.33, 1.0),
             shadow=(0, 0, 0, 0.95),
             align=TextNode.ACenter,
             font=self.font,
@@ -1853,17 +1798,17 @@ class BirdStrikerApp(ShowBase):
             text=self.state.game_over_reason,
             pos=(0, 0.26),
             scale=0.038,
-            fg=(1.0, 0.78, 0.34, 1.0),
+            fg=(0.78, 0.66, 0.46, 1.0),
             align=TextNode.ACenter,
             font=self.font,
             parent=self.gameover_ui,
         )
 
         grade = rating_grade_from_score(self.state.rating_score)
-        rec_line = "★ NEW RECORD! ★\n" if self.state.new_record else ""
+        rec_line = "記録更新\n" if self.state.new_record else ""
         summary = (
             f"{rec_line}"
-            f"RANK  {grade}    |    機体記録  {self.current_high_score:,} pt\n"
+            f"評価  {grade}    |    機体記録  {self.current_high_score:,} pt\n"
             f"今回最高  {self.state.run_best_score:,} pt    |    合計死者  {self.state.total_casualties:,} 名\n"
             f"墜落 {self.state.crashes}  /  不時着 {self.state.emergency_landings}  /  スルー {self.state.skipped_planes}"
         )
@@ -1884,11 +1829,11 @@ class BirdStrikerApp(ShowBase):
             bottom=-0.50,
             top=-0.36,
             chamfer=0.028,
-            fill_rgba=(0.08, 0.38, 0.56, 0.92),
-            border_rgba=(0.45, 0.95, 1.0, 0.98),
+            fill_rgba=(0.055, 0.18, 0.24, 0.92),
+            border_rgba=(0.52, 0.72, 0.77, 0.90),
         )
         DirectButton(
-            text="タイトルへ戻る  >>",
+            text="タイトルへ戻る",
             text_scale=0.042,
             text_font=self.font,
             text_fg=(0.98, 1.0, 1.0, 1.0),

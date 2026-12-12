@@ -50,6 +50,16 @@ FONT_CANDIDATES = [
     r"C:\Windows\Fonts\msgothic.ttc",
 ]
 
+# Shared hangar / result palette: dark graphite, cool steel, and a restrained
+# blue accent. Gameplay warnings keep their separate high-contrast colors.
+UI_PANEL_FILL = (0.018, 0.030, 0.044, 0.91)
+UI_PANEL_BORDER = (0.29, 0.43, 0.51, 0.72)
+UI_PANEL_HEADER = (0.045, 0.073, 0.093, 0.96)
+UI_ACCENT = (0.38, 0.70, 0.79, 0.94)
+UI_ACCENT_FILL = (0.055, 0.18, 0.24, 0.94)
+UI_TEXT_PRIMARY = (0.91, 0.94, 0.95, 0.98)
+UI_TEXT_SECONDARY = (0.63, 0.72, 0.76, 0.94)
+
 
 def load_jp_font(loader):
     """Load a crisp bold Japanese TrueType/TTC font on Windows if available."""
@@ -78,7 +88,7 @@ def make_segmented_stat_bar(
     label: str,
     ratio: float,
     font,
-    fill_rgba: tuple[float, float, float, float] = (0.28, 0.88, 1.0, 0.96),
+    fill_rgba: tuple[float, float, float, float] = UI_ACCENT,
     segments: int = 5,
 ) -> NodePath:
     """Render a crisp 5-segment sci-fi pill stat gauge matching the Bird Select spec card."""
@@ -87,7 +97,7 @@ def make_segmented_stat_bar(
         text=label,
         pos=(x, z - 0.008),
         scale=0.028,
-        fg=(0.82, 0.94, 1.0, 0.96),
+        fg=UI_TEXT_SECONDARY,
         align=TextNode.ALeft,
         font=font,
         parent=holder,
@@ -101,8 +111,8 @@ def make_segmented_stat_bar(
     for i in range(segments):
         sx0 = bx0 + i * (seg_w + gap)
         sx1 = sx0 + seg_w
-        col = fill_rgba if i < lit else (0.06, 0.14, 0.24, 0.88)
-        border = (0.45, 0.94, 1.0, 0.90) if i < lit else (0.18, 0.38, 0.54, 0.45)
+        col = fill_rgba if i < lit else (0.075, 0.12, 0.15, 0.84)
+        border = (0.54, 0.76, 0.81, 0.82) if i < lit else (0.22, 0.34, 0.39, 0.48)
         _make_2d_poly(
             holder,
             f"seg_{i}",
@@ -128,8 +138,8 @@ def make_chamfered_button_bg(
     bottom: float,
     top: float,
     chamfer: float = 0.026,
-    fill_rgba: tuple[float, float, float, float] = (0.06, 0.28, 0.44, 0.90),
-    border_rgba: tuple[float, float, float, float] = (0.38, 0.92, 1.0, 0.96),
+    fill_rgba: tuple[float, float, float, float] = UI_ACCENT_FILL,
+    border_rgba: tuple[float, float, float, float] = (0.46, 0.72, 0.79, 0.86),
 ) -> NodePath:
     """Create a sleek chamfered hexagonal/glass backing for DirectButtons."""
     return make_chamfered_panel(
@@ -185,9 +195,9 @@ def make_ui_panel(
     right: float,
     bottom: float,
     top: float,
-    fill_rgba: tuple[float, float, float, float] = (0.04, 0.08, 0.14, 0.88),
-    border_rgba: tuple[float, float, float, float] = (0.22, 0.72, 0.92, 0.85),
-    accent_rgba: tuple[float, float, float, float] | None = (0.28, 0.88, 1.0, 0.95),
+    fill_rgba: tuple[float, float, float, float] = UI_PANEL_FILL,
+    border_rgba: tuple[float, float, float, float] = UI_PANEL_BORDER,
+    accent_rgba: tuple[float, float, float, float] | None = UI_ACCENT,
 ) -> NodePath:
     """Create a sharp tactical glass panel with crisp 1.5px border and top accent bar."""
     holder = parent.attach_new_node("ui_panel")
@@ -197,7 +207,7 @@ def make_ui_panel(
         parent=holder,
     )
     ls = LineSegs("panel_border")
-    ls.set_thickness(1.6)
+    ls.set_thickness(1.1)
     ls.set_color(*border_rgba)
     ls.move_to(left, 0, bottom)
     ls.draw_to(right, 0, bottom)
@@ -210,7 +220,7 @@ def make_ui_panel(
     if accent_rgba is not None:
         DirectFrame(
             frameColor=accent_rgba,
-            frameSize=(left, right, top - 0.012, top),
+            frameSize=(left, left + min(0.18, (right - left) * 0.28), top - 0.008, top),
             parent=holder,
         )
     return holder
@@ -265,10 +275,10 @@ def make_chamfered_panel(
     bottom: float,
     top: float,
     chamfer: float = 0.026,
-    fill_rgba: tuple[float, float, float, float] = (0.02, 0.07, 0.14, 0.86),
-    border_rgba: tuple[float, float, float, float] = (0.28, 0.82, 1.0, 0.88),
+    fill_rgba: tuple[float, float, float, float] = UI_PANEL_FILL,
+    border_rgba: tuple[float, float, float, float] = UI_PANEL_BORDER,
     header_height: float = 0.0,
-    header_fill: tuple[float, float, float, float] = (0.08, 0.28, 0.44, 0.90),
+    header_fill: tuple[float, float, float, float] = UI_PANEL_HEADER,
     header_title: str = "",
     font=None,
     title_scale: float = 0.032,
@@ -285,7 +295,7 @@ def make_chamfered_panel(
         (left, top - ch),
         (left, bottom + ch),
     ]
-    holder = _make_2d_poly(parent, "chamfer_panel", pts, fill_rgba, border_rgba, thickness=1.8)
+    holder = _make_2d_poly(parent, "chamfer_panel", pts, fill_rgba, border_rgba, thickness=1.25)
 
     if header_height > 0.0:
         h_bot = top - header_height
@@ -297,22 +307,21 @@ def make_chamfered_panel(
             (left + ch, top),
             (left, top - ch),
         ]
-        _make_2d_poly(holder, "header_band", h_pts, header_fill, border_rgba=(0.30, 0.86, 1.0, 0.65), thickness=1.3)
+        _make_2d_poly(holder, "header_band", h_pts, header_fill, border_rgba=(0.31, 0.45, 0.52, 0.54), thickness=1.0)
         cy = (h_bot + top) * 0.5
-        s_ls = LineSegs("slash_icon")
-        s_ls.set_thickness(2.6)
-        s_ls.set_color(0.32, 0.94, 1.0, 0.96)
-        for sx in (left + 0.025, left + 0.041):
-            s_ls.move_to(sx, 0.0, cy - 0.011)
-            s_ls.draw_to(sx + 0.012, 0.0, cy + 0.011)
+        s_ls = LineSegs("header_marker")
+        s_ls.set_thickness(1.8)
+        s_ls.set_color(*UI_ACCENT)
+        s_ls.move_to(left + 0.025, 0.0, cy - 0.016)
+        s_ls.draw_to(left + 0.025, 0.0, cy + 0.016)
         holder.attach_new_node(s_ls.create()).set_transparency(TransparencyAttrib.M_alpha)
 
         if header_title:
             OnscreenText(
                 text=header_title,
-                pos=(left + 0.072, cy - title_scale * 0.35),
+                pos=(left + 0.052, cy - title_scale * 0.35),
                 scale=title_scale,
-                fg=(0.94, 0.98, 1.0, 1.0),
+                fg=UI_TEXT_PRIMARY,
                 shadow=(0, 0, 0, 0.85),
                 align=TextNode.ALeft,
                 font=font,
@@ -323,27 +332,15 @@ def make_chamfered_panel(
 
 
 def make_arcade_outer_frame(parent, aspect: float = 1.6) -> NodePath:
-    """Create a subtle chamfered metallic-cyan arcade screen frame, corner ticks & radar reticle."""
+    """Create a quiet, thin steel frame for hangar, result, and game-over screens."""
     frame = parent.attach_new_node("arcade_outer_frame")
     w = max(1.28, aspect - 0.05)
     h = 0.93
     ch = 0.07
-    # Faint tactical grid
-    g_ls = LineSegs("outer_grid")
-    g_ls.set_color(0.18, 0.56, 0.78, 0.10)
-    for gx in [i * 0.22 for i in range(-7, 8)]:
-        g_ls.move_to(gx, 0, -h)
-        g_ls.draw_to(gx, 0, h)
-    for gz in [i * 0.22 for i in range(-4, 5)]:
-        g_ls.move_to(-w, 0, gz)
-        g_ls.draw_to(w, 0, gz)
-    gnp = frame.attach_new_node(g_ls.create())
-    gnp.set_transparency(TransparencyAttrib.M_alpha)
-
-    # Outer chamfered metallic cyan border
+    # Thin, desaturated border lets the 3D hangar remain the main image.
     b_ls = LineSegs("outer_chamfer")
-    b_ls.set_thickness(2.0)
-    b_ls.set_color(0.32, 0.82, 0.98, 0.72)
+    b_ls.set_thickness(1.15)
+    b_ls.set_color(0.38, 0.53, 0.60, 0.66)
     pts = [
         (-w + ch, h),
         (w - ch, h),
@@ -363,20 +360,14 @@ def make_arcade_outer_frame(parent, aspect: float = 1.6) -> NodePath:
     bnp = frame.attach_new_node(b_ls.create())
     bnp.set_transparency(TransparencyAttrib.M_alpha)
 
-    # Faint radar circles behind RESULT title & RANK zone
-    r_ls = LineSegs("reticle_accents")
-    r_ls.set_thickness(1.2)
-    r_ls.set_color(0.28, 0.82, 0.98, 0.22)
-    for cx, cz, rad in ((0.0, 0.77, 0.16), (0.0, 0.77, 0.11), (0.20, -0.34, 0.18), (0.20, -0.34, 0.12)):
-        for seg in range(33):
-            a = (seg / 32.0) * math.tau
-            px = cx + math.cos(a) * rad
-            pz = cz + math.sin(a) * rad
-            if seg == 0:
-                r_ls.move_to(px, 0, pz)
-            else:
-                r_ls.draw_to(px, 0, pz)
-    frame.attach_new_node(r_ls.create()).set_transparency(TransparencyAttrib.M_alpha)
+    # Sparse registration marks anchor the frame without a synthetic HUD grid.
+    ticks = LineSegs("frame_registration_marks")
+    ticks.set_thickness(1.2)
+    ticks.set_color(0.42, 0.61, 0.67, 0.62)
+    for sx in (-w + 0.20, w - 0.20):
+        ticks.move_to(sx, 0, h - 0.025)
+        ticks.draw_to(sx + (0.08 if sx < 0 else -0.08), 0, h - 0.025)
+    frame.attach_new_node(ticks.create()).set_transparency(TransparencyAttrib.M_alpha)
     return frame
 
 
@@ -392,7 +383,7 @@ def make_cyan_bar_strip(
     tab_ratio: float = 0.44,
     with_segmented_gauge: bool = False,
 ) -> tuple[NodePath, OnscreenText, list[DirectFrame]]:
-    """Build a chamfered cyan-slashed telemetry card strip with right-aligned readout."""
+    """Build a restrained telemetry strip with a right-aligned readout."""
     _ = tab_ratio
     strip = parent.attach_new_node("cyan_strip")
     cy = (bottom + top) * 0.5
@@ -404,23 +395,22 @@ def make_cyan_bar_strip(
         bottom=bottom - (0.044 if with_segmented_gauge else 0.0),
         top=top,
         chamfer=0.020,
-        fill_rgba=(0.03, 0.08, 0.16, 0.88),
-        border_rgba=(0.28, 0.84, 1.0, 0.85),
+        fill_rgba=UI_PANEL_FILL,
+        border_rgba=UI_PANEL_BORDER,
     )
 
-    s_ls = LineSegs("strip_slashes")
-    s_ls.set_thickness(2.6)
-    s_ls.set_color(0.32, 0.94, 1.0, 0.96)
-    for sx in (left + 0.026, left + 0.042):
-        s_ls.move_to(sx, 0.0, cy - 0.011)
-        s_ls.draw_to(sx + 0.012, 0.0, cy + 0.011)
+    s_ls = LineSegs("strip_marker")
+    s_ls.set_thickness(1.8)
+    s_ls.set_color(*UI_ACCENT)
+    s_ls.move_to(left + 0.025, 0.0, cy - 0.016)
+    s_ls.draw_to(left + 0.025, 0.0, cy + 0.016)
     strip.attach_new_node(s_ls.create()).set_transparency(TransparencyAttrib.M_alpha)
 
     OnscreenText(
         text=label_text,
         pos=(left + 0.072, cy - 0.012),
         scale=0.033,
-        fg=(0.90, 0.97, 1.0, 1.0),
+        fg=UI_TEXT_SECONDARY,
         shadow=(0, 0, 0, 0.85),
         align=TextNode.ALeft,
         font=font,
@@ -430,7 +420,7 @@ def make_cyan_bar_strip(
         text=value_text,
         pos=(right - 0.032, cy - 0.016),
         scale=0.048,
-        fg=(0.98, 1.0, 1.0, 1.0),
+        fg=UI_TEXT_PRIMARY,
         shadow=(0, 0, 0, 0.95),
         align=TextNode.ARight,
         font=font,
@@ -448,7 +438,7 @@ def make_cyan_bar_strip(
         for i in range(n_segs):
             sx0 = left + 0.018 + pad + i * (seg_w + pad)
             sf = DirectFrame(
-                frameColor=(0.26, 0.88, 1.0, 0.94),
+                frameColor=(0.38, 0.70, 0.79, 0.90),
                 frameSize=(sx0, sx0 + seg_w, g_bot + 0.006, g_top - 0.006),
                 parent=strip,
             )
@@ -502,7 +492,7 @@ class GoggleHUD:
             text="",
             pos=(0, 0.89),
             scale=0.037,
-            fg=(0.75, 0.96, 1.0, 0.95),
+            fg=UI_TEXT_PRIMARY,
             shadow=(0, 0, 0, 0.85),
             align=TextNode.ACenter,
             font=font,
@@ -515,7 +505,7 @@ class GoggleHUD:
             text="",
             pos=(1.18, 0.72),
             scale=0.038,
-            fg=(1.0, 0.88, 0.45, 0.95),
+            fg=(0.78, 0.69, 0.47, 0.95),
             shadow=(0, 0, 0, 0.85),
             align=TextNode.ARight,
             font=font,
@@ -528,7 +518,7 @@ class GoggleHUD:
             text="",
             pos=(0, -0.095),
             scale=0.032,
-            fg=(0.35, 1.0, 0.55, 0.95),
+            fg=UI_ACCENT,
             shadow=(0, 0, 0, 0.9),
             align=TextNode.ACenter,
             font=font,
@@ -538,13 +528,13 @@ class GoggleHUD:
 
         # Left side: Battery bar & stats
         self.battery_bg = DirectFrame(
-            frameColor=(0.05, 0.09, 0.12, 0.72),
+            frameColor=UI_PANEL_FILL,
             frameSize=(-0.035, 0.035, -0.32, 0.32),
             pos=(-1.12, 0, 0.0),
             parent=self.root2d,
         )
         self.battery_fill = DirectFrame(
-            frameColor=(0.20, 0.90, 0.55, 0.90),
+            frameColor=(0.40, 0.70, 0.53, 0.90),
             frameSize=(-0.025, 0.025, 0.0, 0.60),
             pos=(-1.12, 0, -0.30),
             parent=self.root2d,
@@ -553,7 +543,7 @@ class GoggleHUD:
             text="",
             pos=(-1.12, -0.40),
             scale=0.036,
-            fg=(0.82, 1.0, 0.88, 0.95),
+            fg=UI_TEXT_SECONDARY,
             shadow=(0, 0, 0, 0.9),
             align=TextNode.ACenter,
             font=font,
@@ -563,13 +553,13 @@ class GoggleHUD:
 
         # Right side: Bird durability & airspeed
         self.durability_bg = DirectFrame(
-            frameColor=(0.05, 0.09, 0.12, 0.72),
+            frameColor=UI_PANEL_FILL,
             frameSize=(-0.035, 0.035, -0.32, 0.32),
             pos=(1.12, 0, 0.0),
             parent=self.root2d,
         )
         self.durability_fill = DirectFrame(
-            frameColor=(0.35, 0.78, 1.0, 0.90),
+            frameColor=UI_ACCENT,
             frameSize=(-0.025, 0.025, 0.0, 0.60),
             pos=(1.12, 0, -0.30),
             parent=self.root2d,
@@ -578,7 +568,7 @@ class GoggleHUD:
             text="",
             pos=(1.12, -0.40),
             scale=0.036,
-            fg=(0.78, 0.92, 1.0, 0.95),
+            fg=UI_TEXT_SECONDARY,
             shadow=(0, 0, 0, 0.9),
             align=TextNode.ACenter,
             font=font,
@@ -604,7 +594,7 @@ class GoggleHUD:
             text="",
             pos=(0, -0.14),
             scale=0.038,
-            fg=(0.35, 1.0, 0.65, 0.95),
+            fg=UI_ACCENT,
             shadow=(0, 0, 0, 0.95),
             align=TextNode.ACenter,
             font=font,
@@ -614,10 +604,10 @@ class GoggleHUD:
 
         # Bottom controls bar
         self.hint_text = OnscreenText(
-            text="移動: 操舵  |  左長押し: ブースト  |  右クリック: スルー",
+            text="マウス: 操舵　/　左クリック長押し: 加速　/　右クリック: 旅客機をスルー",
             pos=(0, -0.89),
             scale=0.032,
-            fg=(0.72, 0.84, 0.92, 0.85),
+            fg=UI_TEXT_SECONDARY,
             shadow=(0, 0, 0, 0.9),
             align=TextNode.ACenter,
             font=font,
@@ -630,7 +620,7 @@ class GoggleHUD:
     def _build_horizon_lines(self):
         ls = LineSegs("horizon_lines")
         ls.set_thickness(1.5)
-        ls.set_color(0.35, 0.90, 0.95, 0.50)
+        ls.set_color(0.38, 0.65, 0.70, 0.42)
         # Main horizon wings
         ls.move_to(-0.36, 0, 0)
         ls.draw_to(-0.14, 0, 0)
@@ -648,7 +638,7 @@ class GoggleHUD:
     def _build_reticle(self):
         ls = LineSegs("reticle")
         ls.set_thickness(2.0)
-        ls.set_color(0.45, 0.98, 0.82, 0.85)
+        ls.set_color(0.42, 0.72, 0.68, 0.82)
         # Center ring/cross
         r = 0.03
         ls.move_to(-r, 0, 0)
@@ -665,7 +655,7 @@ class GoggleHUD:
         # Mouse steer cursor indicator
         ls_cur = LineSegs("mouse_dot")
         ls_cur.set_thickness(2.5)
-        ls_cur.set_color(1.0, 0.92, 0.35, 0.90)
+        ls_cur.set_color(0.76, 0.66, 0.43, 0.88)
         d = 0.018
         ls_cur.move_to(-d, 0, 0)
         ls_cur.draw_to(0, 0, d)
@@ -678,7 +668,7 @@ class GoggleHUD:
     def _build_target_bracket(self):
         ls = LineSegs("target_box")
         ls.set_thickness(2.0)
-        ls.set_color(0.22, 0.98, 0.48, 0.92)
+        ls.set_color(0.40, 0.72, 0.50, 0.90)
         s = 0.068
         k = 0.028
         for sx in (-1, 1):
@@ -692,7 +682,7 @@ class GoggleHUD:
         # Horizontal green scan sweep line across the aircraft
         sw = LineSegs("scan_sweep")
         sw.set_thickness(1.8)
-        sw.set_color(0.35, 1.0, 0.55, 0.82)
+        sw.set_color(0.42, 0.72, 0.50, 0.70)
         sw.move_to(-0.075, 0, 0)
         sw.draw_to(0.075, 0, 0)
         self.scan_sweep_line = self.target_bracket.attach_new_node(sw.create())
@@ -704,7 +694,7 @@ class GoggleHUD:
             node = self.root2d.attach_new_node(f"scan_part_{pid}")
             ls = LineSegs(f"scan_ret_{pid}")
             ls.set_thickness(1.6)
-            ls.set_color(0.22, 1.0, 0.46, 0.88)
+            ls.set_color(0.40, 0.72, 0.50, 0.82)
             r = 0.017
             ls.move_to(-r, 0, 0)
             ls.draw_to(0, 0, r)
@@ -782,9 +772,9 @@ class GoggleHUD:
 
         # Top telemetry
         desc = rating_description(state.rating_score)
-        rec_tag = " ★新記録!" if state.new_record else ""
+        rec_tag = "　記録更新" if state.new_record else ""
         self.top_text.setText(
-            f"HIGH SCORE: {state.high_score:,} pt{rec_tag}  |  評価: {desc} [{state.rating_score:.0f}]\n"
+            f"最高記録: {state.high_score:,} pt{rec_tag}　/　評価: {desc} [{state.rating_score:.0f}]\n"
             f"墜落: {state.crashes}  不時着: {state.emergency_landings}  スルー: {state.skipped_planes}"
         )
 
@@ -824,7 +814,7 @@ class GoggleHUD:
             self.target_bracket.set_pos(bx, 0, bz)
             self.target_bracket.set_scale(1.0)
             self.target_dist_text.setPos(bx, bz - 0.095)
-            self.target_dist_text.setText(f"◀ {dist:.0f}m ▶")
+            self.target_dist_text.setText(f"{dist:.0f} m")
             self.scan_sweep_line.hide()
 
         # Project green scan reticles directly onto the 3D aircraft parts!
@@ -844,10 +834,10 @@ class GoggleHUD:
                     marker.set_pos(sx, 0, sz)
                     if pid == aimed_id:
                         marker.set_scale(1.65)
-                        marker.set_color(0.45, 1.0, 0.35, 1.0)
+                        marker.set_color(0.66, 0.82, 0.49, 0.96)
                     else:
                         marker.set_scale(0.95)
-                        marker.set_color(0.18, 0.92, 0.45, 0.68)
+                        marker.set_color(0.39, 0.68, 0.49, 0.62)
                     marker.show()
                     continue
             marker.hide()
@@ -861,29 +851,29 @@ class GoggleHUD:
         )
         if aimed_part is not None:
             tag = "墜落可能" if outcome == "CRASH" else "不時着注意"
-            col = (0.32, 1.0, 0.56, 0.98) if outcome == "CRASH" else (1.0, 0.80, 0.25, 0.98)
+            col = (0.64, 0.82, 0.50, 0.96) if outcome == "CRASH" else (0.78, 0.64, 0.40, 0.96)
             self.aim_part_text.setFg(col)
             self.aim_part_text.setText(
                 f"照準: {aimed_part.name_jp}  [{tag} {est_power:.0f}/{req_power:.0f}]"
             )
         else:
-            self.aim_part_text.setFg((0.28, 0.96, 0.50, 0.88))
-            self.aim_part_text.setText(f"スキャン中...  必要破壊力 {req_power:.0f}")
+            self.aim_part_text.setFg((0.48, 0.68, 0.62, 0.88))
+            self.aim_part_text.setText(f"照準中　必要破壊力 {req_power:.0f}")
 
         # Battery gauge
         bat_ratio = max(0.0, min(1.0, state.battery / max(1.0, state.max_battery)))
         self.battery_fill["frameSize"] = (-0.025, 0.025, 0.0, 0.60 * bat_ratio)
         if bat_ratio < 0.22:
-            self.battery_fill["frameColor"] = (1.0, 0.22, 0.18, 0.95)
+            self.battery_fill["frameColor"] = (0.82, 0.38, 0.33, 0.94)
         elif bat_ratio < 0.50:
-            self.battery_fill["frameColor"] = (1.0, 0.76, 0.20, 0.92)
+            self.battery_fill["frameColor"] = (0.78, 0.64, 0.40, 0.92)
         else:
-            self.battery_fill["frameColor"] = (0.20, 0.92, 0.56, 0.90)
+            self.battery_fill["frameColor"] = (0.40, 0.70, 0.53, 0.90)
 
         drain = compute_energy_drain_rate(bird, bomb_load, state.is_boosting)
-        boost_tag = " [BOOST]" if state.is_boosting else ""
+        boost_tag = "（加速中）" if state.is_boosting else ""
         self.battery_label.setText(
-            f"BATTERY\n{state.battery:.1f} / {state.max_battery:.0f} Wh\n"
+            f"電力残量\n{state.battery:.1f} / {state.max_battery:.0f} Wh\n"
             f"-{drain:.1f} Wh/s{boost_tag}"
         )
 
@@ -891,12 +881,12 @@ class GoggleHUD:
         dur_ratio = max(0.0, min(1.0, state.durability / max(1.0, state.max_durability)))
         self.durability_fill["frameSize"] = (-0.025, 0.025, 0.0, 0.60 * dur_ratio)
         if dur_ratio < 0.30:
-            self.durability_fill["frameColor"] = (1.0, 0.24, 0.20, 0.95)
+            self.durability_fill["frameColor"] = (0.82, 0.38, 0.33, 0.94)
         else:
-            self.durability_fill["frameColor"] = (0.35, 0.78, 1.0, 0.90)
+            self.durability_fill["frameColor"] = UI_ACCENT
 
         self.flight_label.setText(
-            f"機体耐久: {state.durability:.0f}%\n"
+            f"耐久: {state.durability:.0f}%\n"
             f"速度: {state.speed:.0f} m/s\n"
             f"高度: {state.pos[2]:.0f} m"
         )
@@ -905,20 +895,20 @@ class GoggleHUD:
         if alert_msg:
             self.alert_text.setText(alert_msg)
         elif bat_ratio < 0.20:
-            self.alert_text.setText("⚠ バッテリー残量低下 ⚠")
+            self.alert_text.setText("電力残量低下")
         else:
             self.alert_text.setText("")
 
         if state.turbulence_shake > 0.15:
             self.fx_card.set_color(1.0, 0.25, 0.12, min(0.32, state.turbulence_shake * 0.16))
         elif state.is_boosting:
-            self.fx_card.set_color(0.20, 0.75, 1.0, 0.09)
+            self.fx_card.set_color(0.28, 0.62, 0.70, 0.07)
         else:
             self.fx_card.set_color(0.0, 0.0, 0.0, 0.0)
 
 
 class AircraftAnalysisWidget:
-    """Top-down sleek wireframe-blue 7-part aircraft blueprint highlighting the struck zone."""
+    """Top-down aircraft parts diagram highlighting the selected or struck area."""
 
     PART_POLYS: dict[HitPartId, list[tuple[float, float]]] = {
         "WINDSHIELD": [(-0.026, 0.25), (0.026, 0.25), (0.038, 0.21), (0.0, 0.305), (-0.038, 0.21)],
@@ -975,29 +965,18 @@ class AircraftAnalysisWidget:
             bottom=-0.52,
             top=0.49,
             chamfer=0.032,
-            fill_rgba=(0.02, 0.07, 0.14, 0.88),
-            border_rgba=(0.30, 0.84, 1.0, 0.88),
+            fill_rgba=UI_PANEL_FILL,
+            border_rgba=UI_PANEL_BORDER,
             header_height=0.078,
             header_title=title,
             font=font,
             title_scale=0.042 if live_mode else 0.034,
         )
 
-        # Subtle blueprint grid lines inside card
-        ls = LineSegs("scan_grid")
-        ls.set_color(0.16, 0.44, 0.60, 0.26)
-        for gx in (-0.30, -0.15, 0.0, 0.15, 0.30):
-            ls.move_to(gx, 0, -0.35)
-            ls.draw_to(gx, 0, 0.37)
-        for gz in (-0.28, -0.14, 0.0, 0.14, 0.28):
-            ls.move_to(-0.37, 0, gz)
-            ls.draw_to(0.37, 0, gz)
-        self.root.attach_new_node(ls.create()).set_transparency(TransparencyAttrib.M_alpha)
-
-        # Callout leader lines
+        # Thin leader lines connect only the labels that sit outside the plane.
         s_ls = LineSegs("blueprint_leaders")
         s_ls.set_thickness(1.2)
-        s_ls.set_color(0.36, 0.86, 1.0, 0.55)
+        s_ls.set_color(0.34, 0.48, 0.54, 0.58)
         for _, (lx, lz), _, target_pt in self.PART_LABELS:
             if target_pt is not None:
                 s_ls.move_to(lx * 0.85, 0, lz - 0.015 if lz > 0 else lz + 0.025)
@@ -1013,7 +992,7 @@ class AircraftAnalysisWidget:
                 text=spec.name_jp,
                 pos=(lx, lz),
                 scale=0.034 if live_mode else 0.025,
-                fg=(0.76, 0.90, 0.98, 0.90),
+                fg=UI_TEXT_SECONDARY,
                 shadow=(0, 0, 0, 0.95),
                 align=align,
                 font=font,
@@ -1030,14 +1009,14 @@ class AircraftAnalysisWidget:
             bottom=-0.475,
             top=-0.395,
             chamfer=0.016,
-            fill_rgba=(0.04, 0.09, 0.14, 0.92),
-            border_rgba=(0.65, 0.58, 0.34, 0.65),
+            fill_rgba=(0.055, 0.045, 0.030, 0.78),
+            border_rgba=(0.45, 0.39, 0.28, 0.64),
         )
         self.footer_text = OnscreenText(
             text="",
             pos=(0, -0.445),
             scale=0.038 if live_mode else 0.028,
-            fg=(1.0, 0.84, 0.42, 1.0),
+            fg=(0.76, 0.66, 0.46, 0.96),
             align=TextNode.ACenter,
             font=font,
             parent=self.root,
@@ -1056,25 +1035,25 @@ class AircraftAnalysisWidget:
         for pid, poly in self.PART_POLYS.items():
             is_hit = pid == hit_part_id
             if is_hit:
-                fill = (0.98, 0.30, 0.14, 0.92)
-                edge = (1.0, 0.85, 0.30, 0.98)
+                fill = (0.58, 0.26, 0.20, 0.88)
+                edge = (0.83, 0.62, 0.40, 0.94)
             elif pid in ("LEFT_ENGINE", "RIGHT_ENGINE"):
-                fill = (0.16, 0.40, 0.62, 0.72)
-                edge = (0.45, 0.88, 1.0, 0.82)
+                fill = (0.12, 0.20, 0.24, 0.72)
+                edge = (0.38, 0.54, 0.60, 0.76)
             else:
-                fill = (0.12, 0.32, 0.52, 0.64)
-                edge = (0.40, 0.84, 1.0, 0.78)
+                fill = (0.09, 0.15, 0.18, 0.62)
+                edge = (0.34, 0.49, 0.54, 0.70)
             _make_2d_poly(self.parts_layer, f"part_{pid}", poly, fill, edge, thickness=1.5)
 
         for pid, lbl in self.part_labels.items():
             spec = HIT_PART_SPECS[pid]
             if pid == hit_part_id:
-                tag = "LOCK" if self.live_mode else "HIT"
+                tag = "ロック" if self.live_mode else "命中"
                 lbl.setText(f"▶ {spec.name_jp} [{tag}]")
-                lbl.setFg((1.0, 0.90, 0.34, 1.0))
+                lbl.setFg((0.82, 0.70, 0.46, 1.0))
             else:
                 lbl.setText(spec.name_jp)
-                lbl.setFg((0.76, 0.90, 0.98, 0.90))
+                lbl.setFg(UI_TEXT_SECONDARY)
 
         if self.outline_np is not None:
             self.outline_np.removeNode()
@@ -1086,8 +1065,8 @@ class AircraftAnalysisWidget:
             l, r, b, t = hl - pad, hr + pad, hb - pad, ht + pad
             tick = 0.022
             r_ls = LineSegs("hit_brackets")
-            r_ls.set_thickness(2.6)
-            r_ls.set_color(1.0, 0.88, 0.25, 1.0)
+            r_ls.set_thickness(1.6)
+            r_ls.set_color(0.82, 0.66, 0.40, 0.94)
             for cx, cy, dx, dy in ((l, t, 1, -1), (r, t, -1, -1), (l, b, 1, 1), (r, b, -1, 1)):
                 r_ls.move_to(cx + dx * tick, 0, cy)
                 r_ls.draw_to(cx, 0, cy)
@@ -1103,4 +1082,4 @@ class AircraftAnalysisWidget:
             self.footer_text.setText(
                 f"命中: {hit_spec.name_jp} (威力 +{hit_spec.crash_bonus:.0f} / x{hit_spec.score_multiplier:.2f})"
             )
-            self.footer_text.setFg((1.0, 0.84, 0.42, 1.0))
+            self.footer_text.setFg((0.76, 0.66, 0.46, 0.96))
