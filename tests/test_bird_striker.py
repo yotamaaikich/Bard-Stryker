@@ -213,8 +213,15 @@ def test_panda3d_offscreen_smoke(tmp_path):
         app._select_bomb(2)
         app._select_battery(0)
         app.start_mission()
-        assert app.mode == "FLIGHT"
+        assert app.mode == "GOGGLE_TRANSITION"
         assert app.target is not None
+
+        # Step through the 3rd-person -> 1st-person goggle transition animation
+        for _ in range(50):
+            app._update_transition(0.05)
+            if app.mode == "FLIGHT":
+                break
+        assert app.mode == "FLIGHT"
 
         # Step a few frames in flight
         app.is_boosting = True

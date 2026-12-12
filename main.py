@@ -48,7 +48,9 @@ from game_logic import (
 from hud_overlay import GoggleHUD, load_jp_font
 from scene_builders import (
     apply_weather_atmosphere,
+    build_cloud_layer,
     build_cockpit_bird_frame,
+    build_control_room,
     build_mechanical_bird,
     build_passenger_plane,
     build_terrain_patch,
@@ -82,19 +84,25 @@ class BirdStrikerApp(ShowBase):
         self.invert_y = False
 
         # Runtime state
-        self.mode = "HANGAR"  # HANGAR | FLIGHT | STRIKE_RESULT | GAME_OVER
+        self.mode = "HANGAR"  # HANGAR | GOGGLE_TRANSITION | FLIGHT | STRIKE_RESULT | GAME_OVER
         self.state = FlightState()
         self.target: PlaneTarget | None = None
         self.wave_index = 0
         self.is_boosting = False
         self.alert_msg = ""
         self.alert_timer = 0.0
+        self.transition_t = 0.0
+        self.transition_duration = 2.0
+        self.terrain_anchor = [0.0, 0.0]
 
         # 3D nodes
-        self.preview_root = self.render.attach_new_node("preview_root")
-        self.preview_bird_np: NodePath | None = None
+        self.room_root: NodePath | None = None
+        self.room_head_np: NodePath | None = None
+        self.room_bird_np: NodePath | None = None
+        self.chase_bird_np: NodePath | None = None
         self.world_root = self.render.attach_new_node("world_root")
         self.terrain_np: NodePath | None = None
+        self.cloud_np: NodePath | None = None
         self.target_np: NodePath | None = None
         self.cockpit_np: NodePath | None = None
         self.rain_np: NodePath | None = None
@@ -143,14 +151,20 @@ class BirdStrikerApp(ShowBase):
 
     def _setup_lighting(self):
         amb = AmbientLight("ambient")
-        amb.setColor(Vec4(0.48, 0.52, 0.58, 1.0))
+        amb.setColor(Vec4(0.55, 0.58, 0.64, 1.0))
         self.render.setLight(self.render.attachNewNode(amb))
 
         sun = DirectionalLight("sun")
-        sun.setColor(Vec4(0.95, 0.92, 0.85, 1.0))
+        sun.setColor(Vec4(1.0, 0.96, 0.88, 1.0))
         sun_np = self.render.attachNewNode(sun)
-        sun_np.setHpr(35, -52, 0)
+        sun_np.setHpr(38, -54, 0)
         self.render.setLight(sun_np)
+
+        fill = DirectionalLight("fill_light")
+        fill.setColor(Vec4(0.32, 0.40, 0.52, 1.0))
+        fill_np = self.render.attachNewNode(fill)
+        fill_np.setHpr(-140, -25, 0)
+        self.render.setLight(fill_np)
 
     def _bind_mouse_events(self):
         self.accept("mouse1", self._on_left_down)
@@ -172,10 +186,10 @@ class BirdStrikerApp(ShowBase):
     # Hangar / Setup UI (Mouse-only)
     # ------------------------------------------------------------------
     def _build_hangar_ui(self):
-        # Backdrop panel (translucent so 3D bird preview shines clearly)
+        # Left-side panel backdrop so the 3D Control Room shines clearly on the right
         DirectFrame(
-            frameColor=(0.05, 0.08, 0.13, 0.42),
-            frameSize=(-1.42, 1.42, -0.94, 0.94),
+            frameColor=(0.04, 0.07, 0.12, 0.72),
+            frameSize=(-1.40, -0.36, -0.92, 0.72),
             parent=self.hangar_ui,
         )
 
@@ -377,18 +391,16 @@ class BirdStrikerApp(ShowBase):
             f"・正面から来る旅客機の急所(フロントガラス/尾翼/エンジン)を狙え！"
         )
 
-        # Rebuild 3D preview model
-        if self.preview_bird_np is not None:
-            self.preview_bird_np.removeNode()
-        self.preview_bird_np = build_mechanical_bird(b, bm.bomb_count)
-        self.preview_bird_np.reparent_to(self.preview_root)
-        self.preview_bird_np.set_pos(1.75, 6.4, 1.15)
-        self.preview_bird_np.set_p(-12)
-        self.preview_bird_np.set_scale(0.92)
+        # Rebuild 3D Control Room & Mechanical Bird on launch rail
+        if self.room_root is not None:
+            self.room_root.removeNode()
+        self.room_root, self.room_head_np, self.room_bird_np = build_control_room(b, bm.bomb_count)
+        self.room_root.reparent_to(self.render)
 
     def enter_hangar(self):
         self.mode = "HANGAR"
         self.is_boosting = False
+        self.hud.reset_goggle_scale()
         self.hud.set_visible(False)
         self.result_ui.node().removeAllChildren()
         self.gameover_ui.node().removeAllChildren()
@@ -396,29 +408,31 @@ class BirdStrikerApp(ShowBase):
         if self.cockpit_np is not None:
             self.cockpit_np.removeNode()
             self.cockpit_np = None
+        if self.chase_bird_np is not None:
+            self.chase_bird_np.removeNode()
+            self.chase_bird_np = None
         if self.rain_np is not None:
             self.rain_np.removeNode()
             self.rain_np = None
         self.render.clearFog()
-        self.set_background_color(0.06, 0.09, 0.14, 1.0)
-        self.cam.set_pos_hpr(0, 0, 0, 0, 0, 0)
-        self.camLens.setFov(62)
-        self.preview_root.show()
+        self.set_background_color(0.28, 0.52, 0.82, 1.0)
+        # 3rd-person camera inside the Control Room showing operator, VR goggles & bird
+        self.cam.set_pos(3.55, 0.25, 2.75)
+        self.cam.look_at(1.25, 5.2, 1.55)
+        self.camLens.setFov(64)
         self.hangar_ui.show()
         self._refresh_hangar_ui()
 
     # ------------------------------------------------------------------
-    # Mission & Target Generation
+    # Mission, Goggle Donning Transition & Target Generation
     # ------------------------------------------------------------------
-    def start_mission(self):
+    def start_mission(self, skip_transition: bool = False):
         bird = self.selected_bird
         bat = self.selected_battery
 
         self.hangar_ui.hide()
-        self.preview_root.hide()
         self.result_ui.node().removeAllChildren()
         self.gameover_ui.node().removeAllChildren()
-        self.world_root.show()
 
         self.wave_index = 0
         self.state = FlightState(
@@ -438,10 +452,41 @@ class BirdStrikerApp(ShowBase):
             self.cockpit_np.removeNode()
         self.cockpit_np = build_cockpit_bird_frame(bird)
         self.cockpit_np.reparent_to(self.cam)
+        self.cockpit_np.hide()
 
-        self.camLens.setFov(78)
-        self.hud.set_visible(True)
+        if self.chase_bird_np is not None:
+            self.chase_bird_np.removeNode()
+        self.chase_bird_np = build_mechanical_bird(bird, self.selected_bomb.bomb_count)
+        self.chase_bird_np.reparent_to(self.world_root)
+        self.chase_bird_np.set_pos(*self.state.pos)
+        self.chase_bird_np.set_hpr(self.state.heading_deg, self.state.pitch_deg, self.state.roll_deg)
+
+        self.world_root.show()
         self._spawn_next_target()
+
+        if skip_transition:
+            self._finish_goggle_transition()
+            return
+
+        # Start 3rd-person -> 1st-person VR Goggle animation from inside the Control Room!
+        self.transition_t = 0.0
+        self.mode = "GOGGLE_TRANSITION"
+        self.world_root.hide()
+        if self.room_root is not None:
+            self.room_root.show()
+        self.hud.set_goggle_don_progress(0.0, "VRゴーグル装着中...")
+
+    def _finish_goggle_transition(self):
+        if self.room_root is not None:
+            self.room_root.hide()
+        if self.chase_bird_np is not None:
+            self.chase_bird_np.hide()
+        self.world_root.show()
+        if self.cockpit_np is not None:
+            self.cockpit_np.show()
+        self.hud.reset_goggle_scale()
+        self.hud.set_visible(True)
+        self.camLens.setFov(78)
         self.mode = "FLIGHT"
         self._set_alert("VRゴーグル接続完了 - 正面から接近する旅客機を捕捉せよ！", 2.4)
 
@@ -461,6 +506,7 @@ class BirdStrikerApp(ShowBase):
         self.target_np.set_pos(*self.target.pos)
         self.target_np.set_h(self.target.heading_deg)
 
+        self.terrain_anchor = [self.state.pos[0], self.state.pos[1]]
         if self.terrain_np is not None:
             self.terrain_np.removeNode()
         self.terrain_np = build_terrain_patch(
@@ -469,7 +515,13 @@ class BirdStrikerApp(ShowBase):
             seed=self.wave_index * 137,
         )
         self.terrain_np.reparent_to(self.world_root)
-        self.terrain_np.set_pos(self.state.pos[0], self.state.pos[1], 0)
+        self.terrain_np.set_pos(self.terrain_anchor[0], self.terrain_anchor[1], 0.0)
+
+        if self.cloud_np is not None:
+            self.cloud_np.removeNode()
+        self.cloud_np = build_cloud_layer(seed=self.wave_index * 53)
+        self.cloud_np.reparent_to(self.world_root)
+        self.cloud_np.set_pos(self.terrain_anchor[0], self.terrain_anchor[1], 0.0)
 
         self.current_fog = apply_weather_atmosphere(self, self.target.weather)
         self._rebuild_weather_particles()
@@ -752,12 +804,71 @@ class BirdStrikerApp(ShowBase):
         pitch_rate = max(-1.0, min(1.0, sz))
         return yaw_rate, pitch_rate, (mx, mz)
 
+    def _update_transition(self, dt: float):
+        self.transition_t += min(dt, 0.05)
+        p = min(1.0, self.transition_t / self.transition_duration)
+
+        if p < 0.45:
+            # Phase 1: Inside Control Room -> 3rd-person camera sweeps into VR goggles on operator
+            t = p / 0.45
+            ease = t * t * (3.0 - 2.0 * t)
+            if self.room_root is not None:
+                self.room_root.show()
+            self.world_root.hide()
+
+            # Camera glides from 3rd-person room corner into operator's VR goggle eyes
+            cx = 3.55 + (1.40 - 3.55) * ease
+            cy = 0.25 + (3.42 - 0.25) * ease
+            cz = 2.75 + (1.64 - 2.75) * ease
+            self.cam.set_pos(cx, cy, cz)
+            lx = 1.25 + (1.40 - 1.25) * ease
+            ly = 5.20 + (12.0 - 5.20) * ease
+            lz = 1.55 + (1.60 - 1.55) * ease
+            self.cam.look_at(lx, ly, lz)
+            self.camLens.setFov(64 + 14 * ease)
+
+            # Mechanical bird launches down the rail toward the open window
+            if self.room_bird_np is not None:
+                self.room_bird_np.set_pos(1.4, 7.0 + ease * 6.5, 1.72 + ease * 0.45)
+
+            self.hud.set_goggle_don_progress(t * 0.85, "VRゴーグル装着中...")
+        else:
+            # Phase 2: Airspace 3rd-person chase behind mechanical bird -> dives into 1st-person bird view!
+            t = (p - 0.45) / 0.55
+            ease = t * t * (3.0 - 2.0 * t)
+            if self.room_root is not None:
+                self.room_root.hide()
+            self.world_root.show()
+            if self.chase_bird_np is not None:
+                self.chase_bird_np.show()
+                self.chase_bird_np.set_pos(*self.state.pos)
+                self.chase_bird_np.set_hpr(self.state.heading_deg, self.state.pitch_deg, self.state.roll_deg)
+
+            # Move bird forward smoothly during chase-to-cockpit zoom
+            self.state.pos[1] += self.state.speed * 0.45 * min(dt, 0.05)
+
+            # Camera interpolates from 3rd-person chase (-8m behind, +2m up) into 1st-person eye (0,0,0)
+            back = -8.0 * (1.0 - ease)
+            up = 2.0 * (1.0 - ease)
+            self.cam.set_pos(self.state.pos[0], self.state.pos[1] + back, self.state.pos[2] + up)
+            self.cam.set_hpr(self.state.heading_deg, self.state.pitch_deg - 6.0 * (1.0 - ease), self.state.roll_deg)
+            self.camLens.setFov(78)
+
+            self.hud.set_goggle_don_progress(0.85 + t * 0.15, "視点同期: 3人称 -> 1人称 鳥視点")
+
+        if p >= 1.0:
+            self._finish_goggle_transition()
+
     def _update_task(self, task):
         dt = globalClock.getDt()  # noqa: F821 (Panda3D builtin)
 
         if self.mode == "HANGAR":
-            if self.preview_bird_np is not None:
-                self.preview_bird_np.set_h(self.preview_bird_np.get_h() + 36.0 * dt)
+            if self.room_bird_np is not None:
+                self.room_bird_np.set_z(1.72 + math.sin(task.time * 2.4) * 0.04)
+            return task.cont
+
+        if self.mode == "GOGGLE_TRANSITION":
+            self._update_transition(dt)
             return task.cont
 
         if self.mode != "FLIGHT" or self.target is None or self.target_np is None:
@@ -793,9 +904,15 @@ class BirdStrikerApp(ShowBase):
         self.target.pos[1] += math.cos(t_rad) * self.target.size.speed * dt
         self.target_np.set_pos(*self.target.pos)
 
-        # Keep terrain centered horizontally under the player for infinite corridor feel
-        if self.terrain_np is not None:
-            self.terrain_np.set_pos(self.state.pos[0], self.state.pos[1], 0.0)
+        # Anchor GTA-style map in world chunks so streets & buildings genuinely move beneath you!
+        dx_a = self.state.pos[0] - self.terrain_anchor[0]
+        dy_a = self.state.pos[1] - self.terrain_anchor[1]
+        if abs(dx_a) > 650.0 or abs(dy_a) > 650.0:
+            self.terrain_anchor = [self.state.pos[0], self.state.pos[1]]
+            if self.terrain_np is not None:
+                self.terrain_np.set_pos(self.terrain_anchor[0], self.terrain_anchor[1], 0.0)
+            if self.cloud_np is not None:
+                self.cloud_np.set_pos(self.terrain_anchor[0], self.terrain_anchor[1], 0.0)
 
         # Update camera (VR-goggle bird perspective + turbulence shake + boost FOV)
         shake = self.state.turbulence_shake

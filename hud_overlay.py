@@ -287,6 +287,26 @@ class GoggleHUD:
             self.mask_card.hide()
             self.fx_card.hide()
 
+    def set_goggle_don_progress(self, progress: float, status_msg: str = ""):
+        """Animate VR goggle mask closing onto eyes (0.0 open -> 1.0 fitted)."""
+        p = max(0.0, min(1.0, progress))
+        self.mask_card.show()
+        self.fx_card.show()
+        scale = 1.95 - 0.95 * (p * p * (3.0 - 2.0 * p))
+        self.mask_card.set_scale(scale)
+        self.mask_card.set_color_scale(1, 1, 1, min(1.0, 0.25 + p * 0.75))
+        if p > 0.60:
+            self.root2d.show()
+            self.root2d.set_color_scale(1, 1, 1, (p - 0.60) / 0.40)
+            self.alert_text.setText(status_msg)
+        else:
+            self.root2d.hide()
+
+    def reset_goggle_scale(self):
+        self.mask_card.set_scale(1.0)
+        self.mask_card.set_color_scale(1, 1, 1, 1)
+        self.root2d.set_color_scale(1, 1, 1, 1)
+
     def update(
         self,
         state: FlightState,
