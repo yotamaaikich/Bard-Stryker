@@ -922,6 +922,67 @@ def build_cloud_layer(seed: int) -> NodePath:
     return clouds
 
 
+def build_crash_fx_cluster(is_crash: bool) -> NodePath:
+    """Build billowing smoke & fire spheres attached to a struck passenger plane."""
+    fx = NodePath("crash_fx")
+    count = 9 if is_crash else 5
+    rng = random.Random(99 if is_crash else 41)
+    for i in range(count):
+        is_fire = is_crash and (i % 2 == 0)
+        col = (0.98, 0.42, 0.12, 0.92) if is_fire else (0.22, 0.24, 0.28, 0.84)
+        rad = rng.uniform(2.2, 4.8) if is_crash else rng.uniform(1.5, 3.2)
+        puff = make_lathe(
+            f"smoke_{i}",
+            [(-rad, 0.2, 0.0), (0.0, rad, 0.0), (rad, 0.2, 0.0)],
+            col,
+            segments=10,
+        )
+        puff.set_pos(rng.uniform(-6.0, 6.0), rng.uniform(-14.0, 6.0), rng.uniform(-1.5, 4.0))
+        puff.set_transparency(TransparencyAttrib.M_alpha)
+        puff.reparent_to(fx)
+    return fx
+
+
+def build_goggle_crack_texture(width: int = 512, height: int = 256) -> Texture:
+    """Create a procedural shattered-visor / impact glitch overlay texture."""
+    img = PNMImage(width, height, 4)
+    img.fill(0.0, 0.0, 0.0)
+    img.alpha_fill(0.0)
+
+    rng = random.Random(2026)
+    cx, cy = width // 2, height // 2
+    # Radial shatter cracks from center impact
+    for _ in range(18):
+        ang = rng.uniform(0, math.tau)
+        length = rng.uniform(60, 260)
+        steps = 45
+        cur_x, cur_y = float(cx), float(cy)
+        for s in range(steps):
+            ang += rng.uniform(-0.18, 0.18)
+            step_len = length / steps
+            cur_x += math.cos(ang) * step_len
+            cur_y += math.sin(ang) * step_len
+            ix, iy = int(cur_x), int(cur_y)
+            if 1 <= ix < width - 1 and 1 <= iy < height - 1:
+                img.set_xel(ix, iy, 0.95, 0.98, 1.0)
+                img.set_alpha(ix, iy, 0.92)
+                img.set_xel(ix + 1, iy, 1.0, 0.35, 0.20)
+                img.set_alpha(ix + 1, iy, 0.65)
+
+    # Digital static interference bars
+    for y in range(0, height, 6):
+        if rng.random() < 0.35:
+            x0 = rng.randint(0, width - 90)
+            w = rng.randint(30, 90)
+            for x in range(x0, min(width, x0 + w)):
+                img.set_xel(x, y, 0.45, 0.95, 1.0)
+                img.set_alpha(x, y, 0.45)
+
+    tex = Texture("goggle_crack_fx")
+    tex.load(img)
+    return tex
+
+
 def build_goggle_vignette_texture(width: int = 512, height: int = 256) -> Texture:
     """Create a VR-goggle dual-lens mask texture with smooth dark bezel around edges."""
     img = PNMImage(width, height, 4)

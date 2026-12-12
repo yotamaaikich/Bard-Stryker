@@ -234,11 +234,23 @@ def test_panda3d_offscreen_smoke(tmp_path):
 
         if app.mode == "FLIGHT":
             app._trigger_strike(hit_precision=1.1, hit_part=HIT_PART_SPECS["WINDSHIELD"])
+            assert app.mode == "IMPACT_SEQUENCE"
+
+            # Step through impact & falling plane animation
+            for _ in range(60):
+                app._update_impact_sequence(0.05)
+                if app.mode == "STRIKE_RESULT":
+                    break
             assert app.mode == "STRIKE_RESULT"
             assert app.high_score == app.state.last_strike_score
             assert app.state.new_record is True
             assert hs_file.exists()
-            app._continue_after_strike()
+
+            # Step sequential score calculation UI and continue
+            app._update_sequential_score_ui(1.0)
+            app._on_result_action_click()  # fast-forward
+            assert app.calc_t >= app.calc_duration
+            app._on_result_action_click()  # proceed
             assert app.mode == "FLIGHT"
 
         app.enter_hangar()

@@ -45,12 +45,13 @@ from game_logic import (
     rating_grade_from_score,
     step_elytra_physics,
 )
-from hud_overlay import GoggleHUD, load_jp_font
+from hud_overlay import AircraftAnalysisWidget, GoggleHUD, load_jp_font
 from scene_builders import (
     apply_weather_atmosphere,
     build_cloud_layer,
     build_cockpit_bird_frame,
     build_control_room,
+    build_crash_fx_cluster,
     build_mechanical_bird,
     build_passenger_plane,
     build_terrain_patch,
@@ -84,7 +85,7 @@ class BirdStrikerApp(ShowBase):
         self.invert_y = False
 
         # Runtime state
-        self.mode = "HANGAR"  # HANGAR | GOGGLE_TRANSITION | FLIGHT | STRIKE_RESULT | GAME_OVER
+        self.mode = "HANGAR"  # HANGAR | GOGGLE_TRANSITION | FLIGHT | IMPACT_SEQUENCE | STRIKE_RESULT | GAME_OVER
         self.state = FlightState()
         self.target: PlaneTarget | None = None
         self.wave_index = 0
@@ -93,6 +94,20 @@ class BirdStrikerApp(ShowBase):
         self.alert_timer = 0.0
         self.transition_t = 0.0
         self.transition_duration = 2.0
+        self.impact_t = 0.0
+        self.impact_duration = 2.6
+        self.impact_origin_pos = [0.0, 0.0, 220.0]
+        self.impact_plane_hpr = [0.0, 0.0, 0.0]
+        self.pending_result: StrikeResult | None = None
+        self.pending_prev_rating = 65.0
+        self.pending_is_new_record = False
+        self.calc_t = 0.0
+        self.calc_duration = 3.2
+        self.calc_text_np: OnscreenText | None = None
+        self.calc_total_np: OnscreenText | None = None
+        self.eval_bar_fill: DirectFrame | None = None
+        self.eval_label_np: OnscreenText | None = None
+        self.result_action_btn: DirectButton | None = None
         self.terrain_anchor = [0.0, 0.0]
 
         # 3D nodes
@@ -100,6 +115,7 @@ class BirdStrikerApp(ShowBase):
         self.room_head_np: NodePath | None = None
         self.room_bird_np: NodePath | None = None
         self.chase_bird_np: NodePath | None = None
+        self.crash_fx_np: NodePath | None = None
         self.world_root = self.render.attach_new_node("world_root")
         self.terrain_np: NodePath | None = None
         self.cloud_np: NodePath | None = None
@@ -174,6 +190,8 @@ class BirdStrikerApp(ShowBase):
     def _on_left_down(self):
         if self.mode == "FLIGHT":
             self.is_boosting = True
+        elif self.mode == "IMPACT_SEQUENCE":
+            self._finish_impact_sequence()
 
     def _on_left_up(self):
         self.is_boosting = False
@@ -501,6 +519,7 @@ class BirdStrikerApp(ShowBase):
 
         if self.target_np is not None:
             self.target_np.removeNode()
+        self.crash_fx_np = None
         self.target_np = build_passenger_plane(self.target.size)
         self.target_np.reparent_to(self.world_root)
         self.target_np.set_pos(*self.target.pos)
@@ -586,7 +605,7 @@ class BirdStrikerApp(ShowBase):
         )
         self._spawn_next_target()
 
-    def _trigger_strike(self, hit_precision: float, hit_part: HitPartSpec | None = None):
+    def _trigger_strike(self, hit_precision: float, hit_part: HitPartSpec | None = None, skip_impact_anim: bool = False):
         if self.target is None:
             return
         self.is_boosting = False
@@ -621,26 +640,58 @@ class BirdStrikerApp(ShowBase):
         else:
             self.state.emergency_landings += 1
 
-        self.mode = "STRIKE_RESULT"
+        self.pending_result = result
+        self.pending_prev_rating = prev_rating
+        self.pending_is_new_record = is_new_record
+
+        if skip_impact_anim:
+            self._finish_impact_sequence()
+            return
+
+        # Enter dramatic screen-crash + falling plane animation!
+        self.mode = "IMPACT_SEQUENCE"
+        self.impact_t = 0.0
+        self.impact_origin_pos = list(self.state.pos)
+        self.impact_plane_hpr = [self.target.heading_deg, 0.0, 0.0]
+        if self.target_np is not None:
+            if self.crash_fx_np is not None:
+                self.crash_fx_np.removeNode()
+            self.crash_fx_np = build_crash_fx_cluster(result.outcome == "CRASH")
+            self.crash_fx_np.reparent_to(self.target_np)
+        self.hud.set_crash_glitch(1.0, "衝撃検知 // 機体クラッシュ!!")
+
+    def _finish_impact_sequence(self):
+        if self.pending_result is None:
+            return
+        self.hud.set_crash_glitch(0.0)
         self.hud.set_visible(False)
-        self._show_strike_result_ui(result, prev_rating=prev_rating, is_new_record=is_new_record)
+        if self.cockpit_np is not None:
+            self.cockpit_np.hide()
+        self.mode = "STRIKE_RESULT"
+        self._show_strike_result_ui(
+            self.pending_result,
+            prev_rating=self.pending_prev_rating,
+            is_new_record=self.pending_is_new_record,
+        )
 
     def _show_strike_result_ui(self, result: StrikeResult, prev_rating: float, is_new_record: bool):
         self.result_ui.node().removeAllChildren()
+        self.calc_t = 0.0
 
         is_crash = result.outcome == "CRASH"
-        title = "撃墜成功：旅客機 墜落 (CRASH)" if is_crash else "不時着 (EMERGENCY LANDING) - 評価大幅低下"
+        title = "撃墜分析：旅客機 墜落 (CRASH)" if is_crash else "撃墜分析：不時着 (EMERGENCY LANDING) - 評価低下"
         title_col = (1.0, 0.36, 0.22, 1.0) if is_crash else (1.0, 0.78, 0.24, 1.0)
 
+        # Full overlay backdrop
         DirectFrame(
-            frameColor=(0.04, 0.06, 0.10, 0.90),
-            frameSize=(-0.92, 0.92, -0.72, 0.72),
+            frameColor=(0.02, 0.04, 0.08, 0.88),
+            frameSize=(-1.32, 1.32, -0.84, 0.84),
             parent=self.result_ui,
         )
 
         OnscreenText(
             text=title,
-            pos=(0, 0.58),
+            pos=(0, 0.72),
             scale=0.052,
             fg=title_col,
             align=TextNode.ACenter,
@@ -648,57 +699,173 @@ class BirdStrikerApp(ShowBase):
             parent=self.result_ui,
         )
 
-        if is_new_record:
-            OnscreenText(
-                text="★ NEW RECORD! 歴代ハイスコア更新！ ★",
-                pos=(0, 0.49),
-                scale=0.044,
-                fg=(1.0, 0.90, 0.25, 1.0),
-                align=TextNode.ACenter,
-                font=self.font,
-                parent=self.result_ui,
-            )
+        # Left Panel: 7-Part Aircraft Structural Analysis Diagram
+        AircraftAnalysisWidget(
+            parent=self.result_ui,
+            font=self.font,
+            hit_part_id=result.hit_part_id,
+            center_x=-0.68,
+            center_z=-0.02,
+        )
 
-        prev_grade = rating_grade_from_score(prev_rating)
-        new_desc = rating_description(self.state.rating_score)
-        sign = "+" if result.rating_delta >= 0 else ""
-        body = (
-            f"激突部位: 【{result.hit_part_name}】  (部位倍率: x{result.part_multiplier:.2f})\n"
-            f"旅客機: {result.plane_name} (乗客 {result.total_passengers}名 / x{result.size_multiplier:.2f})   |   "
-            f"死者数: {result.casualties} 名\n"
-            f"高度: {result.altitude_m:.0f}m (x{result.alt_multiplier:.2f})  |  "
-            f"地形: {result.terrain_name} (x{result.terrain_multiplier:.2f})  |  "
-            f"天候: {result.weather_name} (x{result.weather_multiplier:.2f})\n"
-            f"結果補正: x{result.outcome_multiplier:.2f}  |  バッテリー枠補正: x{result.battery_bonus:.2f}\n"
-            f"\n"
-            f"今回記録: {result.total_points:,} pt   |   歴代ハイスコア: {self.high_score:,} pt\n"
-            f"評価: {prev_grade}({prev_rating:.0f}) -> {new_desc} [{self.state.rating_score:.0f}/100] ({sign}{result.rating_delta:.0f})\n"
-            f"判定理由: {result.rating_reason}\n"
-            f"残バッテリー: {self.state.battery:.1f} Wh   |   機体耐久: {self.state.durability:.0f}%"
+        # Right Panel: Sequential Point Calculation & Evaluation Meter
+        DirectFrame(
+            frameColor=(0.04, 0.08, 0.14, 0.94),
+            frameSize=(-0.14, 1.24, -0.52, 0.44),
+            pos=(0.0, 0, -0.02),
+            parent=self.result_ui,
         )
         OnscreenText(
-            text=body,
-            pos=(0, 0.36),
+            text="ポイント逐次計算 ・ 評価判定 (SCORING LOG)",
+            pos=(0.55, 0.385),
             scale=0.036,
-            fg=(0.90, 0.96, 1.0, 1.0),
+            fg=(0.45, 0.92, 1.0, 1.0),
             align=TextNode.ACenter,
             font=self.font,
             parent=self.result_ui,
         )
 
-        DirectButton(
-            text="次のターゲットへ出撃 (残電力継続)",
-            text_scale=0.044,
+        self.calc_text_np = OnscreenText(
+            text="",
+            pos=(-0.10, 0.30),
+            scale=0.0285,
+            fg=(0.90, 0.96, 1.0, 1.0),
+            align=TextNode.ALeft,
+            font=self.font,
+            parent=self.result_ui,
+            mayChange=True,
+        )
+
+        self.calc_total_np = OnscreenText(
+            text="",
+            pos=(0.55, -0.21),
+            scale=0.044,
+            fg=(1.0, 0.92, 0.30, 1.0),
+            align=TextNode.ACenter,
+            font=self.font,
+            parent=self.result_ui,
+            mayChange=True,
+        )
+
+        # Evaluation gauge bar
+        DirectFrame(
+            frameColor=(0.10, 0.14, 0.20, 0.95),
+            frameSize=(-0.56, 0.56, -0.032, 0.032),
+            pos=(0.55, 0, -0.35),
+            parent=self.result_ui,
+        )
+        self.eval_bar_fill = DirectFrame(
+            frameColor=(0.25, 0.88, 0.62, 0.95),
+            frameSize=(0.0, 1.12 * (prev_rating / 100.0), -0.026, 0.026),
+            pos=(-0.01, 0, -0.35),
+            parent=self.result_ui,
+        )
+        self.eval_label_np = OnscreenText(
+            text="",
+            pos=(0.55, -0.44),
+            scale=0.033,
+            fg=(0.88, 0.96, 1.0, 1.0),
+            align=TextNode.ACenter,
+            font=self.font,
+            parent=self.result_ui,
+            mayChange=True,
+        )
+
+        self.result_action_btn = DirectButton(
+            text="計算早送り (SKIP)",
+            text_scale=0.042,
             text_font=self.font,
             text_fg=(0.04, 0.08, 0.10, 1.0),
             text_pos=(0, -0.012),
             relief=DGG.FLAT,
-            frameColor=(0.28, 0.90, 0.62, 0.96),
-            frameSize=(-0.48, 0.48, -0.072, 0.072),
-            pos=(0, 0, -0.52),
-            command=self._continue_after_strike,
+            frameColor=(0.95, 0.78, 0.28, 0.96),
+            frameSize=(-0.48, 0.48, -0.068, 0.068),
+            pos=(0.55, 0, -0.66),
+            command=self._on_result_action_click,
             parent=self.result_ui,
         )
+        self._update_sequential_score_ui(0.0)
+
+    def _on_result_action_click(self):
+        if self.calc_t < self.calc_duration:
+            self.calc_t = self.calc_duration
+            self._update_sequential_score_ui(0.0)
+        else:
+            self._continue_after_strike()
+
+    def _update_sequential_score_ui(self, dt: float):
+        if self.pending_result is None or self.calc_text_np is None or self.calc_total_np is None:
+            return
+        self.calc_t = min(self.calc_duration, self.calc_t + min(dt, 0.05))
+        r = self.pending_result
+        base_pts = r.casualties * 10
+        s1 = base_pts * r.alt_multiplier
+        s2 = s1 * r.terrain_multiplier
+        s3 = s2 * r.weather_multiplier
+        s4 = s3 * r.size_multiplier * r.part_multiplier
+        s5 = s4 * r.outcome_multiplier * r.battery_bonus
+
+        steps: list[tuple[float, str, float]] = [
+            (0.05, f"1. 死者数基礎点: {r.casualties}名 × 10 = {base_pts:,} pt", float(base_pts)),
+            (0.45, f"2. × 高度補正 ({r.altitude_m:.0f}m): ×{r.alt_multiplier:.2f}  -> {int(round(s1)):,} pt", s1),
+            (0.85, f"3. × 地形補正 ({r.terrain_name}): ×{r.terrain_multiplier:.2f}  -> {int(round(s2)):,} pt", s2),
+            (1.25, f"4. × 天候補正 ({r.weather_name}): ×{r.weather_multiplier:.2f}  -> {int(round(s3)):,} pt", s3),
+            (1.65, f"5. × 機体＆部位 ({r.plane_name} / {r.hit_part_name}): ×{r.size_multiplier:.2f} ×{r.part_multiplier:.2f} -> {int(round(s4)):,} pt", s4),
+            (2.05, f"6. × 結果＆電力枠 ({'墜落' if r.outcome == 'CRASH' else '不時着'}): ×{r.outcome_multiplier:.2f} ×{r.battery_bonus:.2f}", s5),
+        ]
+
+        visible_lines = []
+        running_val = 0.0
+        for threshold, line, val in steps:
+            if self.calc_t >= threshold:
+                visible_lines.append(line)
+                running_val = val
+            else:
+                visible_lines.append("   計算スキャン中...")
+                break
+
+        self.calc_text_np.setText("\n".join(visible_lines))
+
+        if self.calc_t >= 2.45:
+            rec_badge = "  ★ NEW RECORD! ★" if self.pending_is_new_record else ""
+            self.calc_total_np.setText(
+                f"確定記録: {r.total_points:,} pt{rec_badge}\n"
+                f"歴代ハイスコア: {self.high_score:,} pt"
+            )
+        else:
+            self.calc_total_np.setText(f"小計計算中: {int(round(running_val)):,} pt ...")
+
+        # Animate evaluation gauge from prev_rating -> new_rating
+        eval_p = max(0.0, min(1.0, (self.calc_t - 2.35) / 0.75))
+        cur_eval = self.pending_prev_rating + (self.state.rating_score - self.pending_prev_rating) * eval_p
+        if self.eval_bar_fill is not None:
+            self.eval_bar_fill["frameSize"] = (0.0, 1.12 * (cur_eval / 100.0), -0.026, 0.026)
+            if cur_eval >= 78.0:
+                self.eval_bar_fill["frameColor"] = (0.25, 0.90, 0.62, 0.95)
+            elif cur_eval >= 55.0:
+                self.eval_bar_fill["frameColor"] = (0.95, 0.78, 0.24, 0.95)
+            else:
+                self.eval_bar_fill["frameColor"] = (1.0, 0.28, 0.22, 0.95)
+
+        if self.eval_label_np is not None:
+            if self.calc_t >= 2.75:
+                sign = "+" if r.rating_delta >= 0 else ""
+                prev_g = rating_grade_from_score(self.pending_prev_rating)
+                new_desc = rating_description(self.state.rating_score)
+                self.eval_label_np.setText(
+                    f"評価: {prev_g}({self.pending_prev_rating:.0f}) -> {new_desc} [{self.state.rating_score:.0f}/100] ({sign}{r.rating_delta:.0f})\n"
+                    f"理由: {r.rating_reason}"
+                )
+            else:
+                self.eval_label_np.setText(f"評価算出中... [{cur_eval:.0f}/100]")
+
+        if self.result_action_btn is not None:
+            if self.calc_t >= self.calc_duration:
+                self.result_action_btn["text"] = "次のターゲットへ出撃 (残電力継続)"
+                self.result_action_btn["frameColor"] = (0.28, 0.90, 0.62, 0.96)
+            else:
+                self.result_action_btn["text"] = "計算早送り (SKIP)"
+                self.result_action_btn["frameColor"] = (0.95, 0.78, 0.28, 0.96)
 
     def _continue_after_strike(self):
         self.result_ui.node().removeAllChildren()
@@ -859,6 +1026,62 @@ class BirdStrikerApp(ShowBase):
         if p >= 1.0:
             self._finish_goggle_transition()
 
+    def _update_impact_sequence(self, dt: float):
+        if self.target is None or self.target_np is None or self.pending_result is None:
+            self._finish_impact_sequence()
+            return
+
+        dt_c = min(dt, 0.05)
+        self.impact_t += dt_c
+        p = min(1.0, self.impact_t / self.impact_duration)
+        is_crash = self.pending_result.outcome == "CRASH"
+
+        # Animate the struck passenger plane losing altitude & spiraling/smoking
+        t_rad = math.radians(self.impact_plane_hpr[0])
+        fwd_speed = self.target.size.speed * (0.85 if is_crash else 0.70)
+        self.target.pos[0] += -math.sin(t_rad) * fwd_speed * dt_c
+        self.target.pos[1] += math.cos(t_rad) * fwd_speed * dt_c
+        sink_rate = (48.0 * p + 14.0) if is_crash else 14.0
+        self.target.pos[2] = max(12.0, self.target.pos[2] - sink_rate * dt_c)
+
+        if is_crash:
+            self.impact_plane_hpr[1] = max(-58.0, self.impact_plane_hpr[1] - 32.0 * dt_c)
+            self.impact_plane_hpr[2] += 55.0 * dt_c
+        else:
+            self.impact_plane_hpr[1] = max(-14.0, self.impact_plane_hpr[1] - 8.0 * dt_c)
+            self.impact_plane_hpr[2] = max(-18.0, min(18.0, math.sin(self.impact_t * 3.0) * 12.0))
+
+        self.target_np.set_pos(*self.target.pos)
+        self.target_np.set_hpr(*self.impact_plane_hpr)
+
+        if self.crash_fx_np is not None:
+            self.crash_fx_np.set_r(self.crash_fx_np.get_r() + 95.0 * dt_c)
+            self.crash_fx_np.set_scale(1.0 + p * 0.85)
+
+        if p < 0.18:
+            # Phase 1: Visor impact crash & screen glitch shake
+            shake = 2.6 * (1.0 - p / 0.18)
+            self.cam.set_pos(
+                self.impact_origin_pos[0] + self.rng.uniform(-shake, shake),
+                self.impact_origin_pos[1],
+                self.impact_origin_pos[2] + self.rng.uniform(-shake, shake),
+            )
+            self.hud.set_crash_glitch(1.0 - (p / 0.18) * 0.25, "衝撃検知 // 機体クラッシュ!!")
+        else:
+            # Phase 2: Pull back to dramatic chase camera watching the plane fall
+            if self.cockpit_np is not None:
+                self.cockpit_np.hide()
+            self.hud.set_crash_glitch(max(0.0, 0.75 * (1.0 - (p - 0.18) / 0.35)), "")
+            cam_x = self.target.pos[0] + 38.0
+            cam_y = self.target.pos[1] - 52.0
+            cam_z = self.target.pos[2] + 20.0
+            self.cam.set_pos(cam_x, cam_y, cam_z)
+            self.cam.look_at(self.target_np)
+            self.camLens.setFov(72)
+
+        if p >= 1.0:
+            self._finish_impact_sequence()
+
     def _update_task(self, task):
         dt = globalClock.getDt()  # noqa: F821 (Panda3D builtin)
 
@@ -869,6 +1092,14 @@ class BirdStrikerApp(ShowBase):
 
         if self.mode == "GOGGLE_TRANSITION":
             self._update_transition(dt)
+            return task.cont
+
+        if self.mode == "IMPACT_SEQUENCE":
+            self._update_impact_sequence(dt)
+            return task.cont
+
+        if self.mode == "STRIKE_RESULT":
+            self._update_sequential_score_ui(dt)
             return task.cont
 
         if self.mode != "FLIGHT" or self.target is None or self.target_np is None:

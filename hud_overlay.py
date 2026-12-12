@@ -17,17 +17,19 @@ from direct.gui.DirectGui import DirectFrame
 from direct.gui.OnscreenText import OnscreenText
 
 from game_logic import (
+    HIT_PART_SPECS,
     BatteryCapSpec,
     BirdSpec,
     BombLoadSpec,
     FlightState,
+    HitPartId,
     HitPartSpec,
     PlaneTarget,
     compute_energy_drain_rate,
     rating_description,
     rating_grade_from_score,
 )
-from scene_builders import build_goggle_vignette_texture
+from scene_builders import build_goggle_crack_texture, build_goggle_vignette_texture
 
 
 FONT_CANDIDATES = [
@@ -73,6 +75,16 @@ class GoggleHUD:
         self.fx_card.set_transparency(TransparencyAttrib.M_alpha)
         self.fx_card.set_color(1.0, 0.2, 0.1, 0.0)
         self.fx_card.set_bin("fixed", 6)
+
+        # Shattered visor / crash glitch overlay
+        cm_cr = CardMaker("goggle_crack_card")
+        cm_cr.set_frame(-1, 1, -1, 1)
+        self.crack_card = base.render2d.attach_new_node(cm_cr.generate())
+        self.crack_card.set_texture(build_goggle_crack_texture())
+        self.crack_card.set_transparency(TransparencyAttrib.M_alpha)
+        self.crack_card.set_color_scale(1.0, 1.0, 1.0, 0.0)
+        self.crack_card.set_bin("fixed", 7)
+        self.crack_card.hide()
 
         # Artificial horizon node
         self.horizon_np = self.root2d.attach_new_node("horizon")
@@ -286,6 +298,22 @@ class GoggleHUD:
             self.root2d.hide()
             self.mask_card.hide()
             self.fx_card.hide()
+            self.crack_card.hide()
+
+    def set_crash_glitch(self, intensity: float, status_msg: str = ""):
+        """Show shattered goggle glass & impact glitch during crash sequence."""
+        a = max(0.0, min(1.0, intensity))
+        if a <= 0.02:
+            self.crack_card.hide()
+            return
+        self.mask_card.show()
+        self.fx_card.show()
+        self.crack_card.show()
+        self.crack_card.set_color_scale(1.0, 0.85, 0.85, a)
+        self.fx_card.set_color(1.0, 0.24, 0.10, a * 0.42)
+        if status_msg:
+            self.root2d.show()
+            self.alert_text.setText(status_msg)
 
     def set_goggle_don_progress(self, progress: float, status_msg: str = ""):
         """Animate VR goggle mask closing onto eyes (0.0 open -> 1.0 fitted)."""
@@ -416,3 +444,118 @@ class GoggleHUD:
             self.fx_card.set_color(0.20, 0.75, 1.0, 0.09)
         else:
             self.fx_card.set_color(0.0, 0.0, 0.0, 0.0)
+
+
+class AircraftAnalysisWidget:
+    """Top-down 7-part aircraft schematic diagram highlighting the exact struck zone."""
+
+    PART_BOXES: dict[HitPartId, tuple[float, float, float, float]] = {
+        # (left, right, bottom, top) relative to diagram center
+        "WINDSHIELD": (-0.042, 0.042, 0.23, 0.32),
+        "FUSELAGE": (-0.048, 0.048, -0.22, 0.22),
+        "LEFT_WING": (-0.34, -0.055, -0.06, 0.09),
+        "RIGHT_WING": (0.055, 0.34, -0.06, 0.09),
+        "LEFT_ENGINE": (-0.21, -0.13, -0.03, 0.07),
+        "RIGHT_ENGINE": (0.13, 0.21, -0.03, 0.07),
+        "TAIL": (-0.14, 0.14, -0.32, -0.23),
+    }
+
+    PART_LABELS: list[tuple[HitPartId, tuple[float, float], int]] = [
+        ("WINDSHIELD", (0.0, 0.355), TextNode.ACenter),
+        ("FUSELAGE", (0.0, 0.13), TextNode.ACenter),
+        ("LEFT_WING", (-0.35, 0.125), TextNode.ALeft),
+        ("RIGHT_WING", (0.35, 0.125), TextNode.ARight),
+        ("LEFT_ENGINE", (-0.17, -0.10), TextNode.ACenter),
+        ("RIGHT_ENGINE", (0.17, -0.10), TextNode.ACenter),
+        ("TAIL", (0.0, -0.365), TextNode.ACenter),
+    ]
+
+    def __init__(self, parent, font, hit_part_id: HitPartId, center_x: float, center_z: float):
+        self.root = parent.attach_new_node("aircraft_analysis_diagram")
+        self.root.set_pos(center_x, 0, center_z)
+
+        # Blueprint frame
+        DirectFrame(
+            frameColor=(0.03, 0.07, 0.12, 0.94),
+            frameSize=(-0.42, 0.42, -0.50, 0.46),
+            parent=self.root,
+        )
+
+        OnscreenText(
+            text="機体部位スキャン分析 (DAMAGE ANALYSIS)",
+            pos=(0, 0.405),
+            scale=0.034,
+            fg=(0.45, 0.92, 1.0, 1.0),
+            align=TextNode.ACenter,
+            font=font,
+            parent=self.root,
+        )
+
+        # Blueprint grid lines
+        ls = LineSegs("scan_grid")
+        ls.set_color(0.14, 0.34, 0.46, 0.45)
+        for gx in (-0.30, -0.15, 0.0, 0.15, 0.30):
+            ls.move_to(gx, 0, -0.36)
+            ls.draw_to(gx, 0, 0.36)
+        for gz in (-0.30, -0.15, 0.0, 0.15, 0.30):
+            ls.move_to(-0.36, 0, gz)
+            ls.draw_to(0.36, 0, gz)
+        grid_np = self.root.attach_new_node(ls.create())
+        grid_np.set_transparency(TransparencyAttrib.M_alpha)
+
+        # Render each of the 7 hit zones; highlight the struck zone
+        for pid, (l, r, b, t) in self.PART_BOXES.items():
+            is_hit = pid == hit_part_id
+            if is_hit:
+                col = (0.98, 0.24, 0.18, 0.94)
+            elif pid in ("LEFT_ENGINE", "RIGHT_ENGINE"):
+                col = (0.24, 0.42, 0.56, 0.85)
+            else:
+                col = (0.14, 0.28, 0.40, 0.82)
+            DirectFrame(
+                frameColor=col,
+                frameSize=(l, r, b, t),
+                parent=self.root,
+            )
+
+        # Target reticle box around the hit part
+        hl, hr, hb, ht = self.PART_BOXES[hit_part_id]
+        r_ls = LineSegs("hit_outline")
+        r_ls.set_thickness(2.6)
+        r_ls.set_color(1.0, 0.92, 0.25, 1.0)
+        pad = 0.015
+        r_ls.move_to(hl - pad, 0, hb - pad)
+        r_ls.draw_to(hr + pad, 0, hb - pad)
+        r_ls.draw_to(hr + pad, 0, ht + pad)
+        r_ls.draw_to(hl - pad, 0, ht + pad)
+        r_ls.draw_to(hl - pad, 0, hb - pad)
+        self.root.attach_new_node(r_ls.create())
+
+        # Part labels
+        for pid, (lx, lz), align in self.PART_LABELS:
+            spec = HIT_PART_SPECS[pid]
+            is_hit = pid == hit_part_id
+            txt = f"▶{spec.name_jp}[HIT]" if is_hit else spec.name_jp
+            fg = (1.0, 0.92, 0.30, 1.0) if is_hit else (0.70, 0.86, 0.96, 0.88)
+            OnscreenText(
+                text=txt,
+                pos=(lx, lz),
+                scale=0.027 if is_hit else 0.024,
+                fg=fg,
+                shadow=(0, 0, 0, 0.95),
+                align=align,
+                font=font,
+                parent=self.root,
+            )
+
+        # Analysis footer readout
+        hit_spec = HIT_PART_SPECS[hit_part_id]
+        OnscreenText(
+            text=f"検出部位: 【{hit_spec.name_jp}】  威力+{hit_spec.crash_bonus:.0f}  倍率x{hit_spec.score_multiplier:.2f}",
+            pos=(0, -0.455),
+            scale=0.029,
+            fg=(1.0, 0.65, 0.35, 1.0),
+            align=TextNode.ACenter,
+            font=font,
+            parent=self.root,
+        )
