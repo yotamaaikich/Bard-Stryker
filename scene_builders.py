@@ -6,6 +6,7 @@ import math
 import random
 from panda3d.core import (
     CardMaker,
+    ColorBlendAttrib,
     Fog,
     Geom,
     GeomNode,
@@ -16,6 +17,7 @@ from panda3d.core import (
     LineSegs,
     NodePath,
     PNMImage,
+    SamplerState,
     Texture,
     TransparencyAttrib,
     Vec3,
@@ -216,117 +218,231 @@ def make_swept_wing(
 # ----------------------------------------------------------------------
 # Mechanical Bird & First-Person Cockpit Rig
 # ----------------------------------------------------------------------
-def build_mechanical_bird(bird: BirdSpec, bomb_count: int) -> NodePath:
-    """Build a sleek, aerodynamic 3D mechanical bird with articulated wings & bomb pods."""
+def _bird_palette(bird_id: str) -> tuple[tuple[float, float, float, float], tuple[float, float, float, float], tuple[float, float, float, float]]:
+    """Return (back_col, chest_col, eye_glow) inspired by realistic mechanical birds."""
+    if bird_id == "eagle":
+        return (0.18, 0.20, 0.25, 1.0), (0.72, 0.56, 0.28, 1.0), (1.0, 0.72, 0.22, 1.0)
+    if bird_id == "swallow":
+        return (0.14, 0.42, 0.80, 1.0), (0.93, 0.96, 0.99, 1.0), (0.25, 0.95, 1.0, 1.0)
+    # falcon / sparrow default (warm chestnut crown/back + armored white-silver chest + cyan optic eyes)
+    return (0.44, 0.29, 0.20, 1.0), (0.90, 0.92, 0.95, 1.0), (0.22, 0.92, 1.0, 1.0)
+
+
+def build_mechanical_bird(bird: BirdSpec, bomb_count: int, perched: bool = False) -> NodePath:
+    """Build a detailed mechanical bird (rounded chest, glowing optic eyes, layered feathers, talons)."""
     root = NodePath(f"bird_{bird.id}")
-    body_col = bird.color_rgba
-    dark_metal = (0.14, 0.17, 0.22, 1.0)
-    titanium = (0.64, 0.68, 0.74, 1.0)
-    visor_glow = (1.0, 0.34, 0.14, 1.0)
-    beak_gold = (0.96, 0.76, 0.18, 1.0)
+    back_col, chest_col, eye_glow = _bird_palette(bird.id)
+    dark_metal = (0.14, 0.16, 0.20, 1.0)
+    beak_col = (0.20, 0.23, 0.28, 1.0)
+    led_cyan = (0.24, 0.92, 1.0, 1.0)
 
-    # Streamlined avian fuselage
-    body_profile = [
-        (-1.20, 0.04, 0.02),
-        (-0.80, 0.18, 0.02),
-        (-0.20, 0.30, 0.00),
-        (0.45, 0.32, 0.02),
-        (0.95, 0.22, 0.10),
-        (1.25, 0.15, 0.14),
+    body = root.attach_new_node("bird_body")
+    if perched:
+        body.set_pos(0.0, 0.0, 0.78)
+        body.set_p(22)
+    else:
+        body.set_pos(0.0, 0.0, 0.0)
+
+    # Plump armored avian chest/torso
+    torso_profile = [
+        (-0.82, 0.03, 0.02),
+        (-0.56, 0.20, 0.01),
+        (-0.20, 0.34, 0.00),
+        (0.18, 0.37, 0.00),
+        (0.50, 0.29, 0.04),
+        (0.72, 0.16, 0.08),
     ]
-    fuselage = make_lathe("bird_fuselage", body_profile, body_col, segments=16, scale_x=0.92, scale_z=0.82)
-    fuselage.reparent_to(root)
+    chest = make_lathe("bird_chest", torso_profile, chest_col, segments=20, scale_x=0.90, scale_z=0.92)
+    chest.reparent_to(body)
 
-    # Sharp predatory beak cone
-    beak_profile = [
-        (1.18, 0.12, 0.13),
-        (1.48, 0.07, 0.10),
-        (1.78, 0.01, 0.05),
+    # Dorsal back armor shell (cleanly wraps over top of chest with zero z-fighting)
+    back_profile = [
+        (-0.80, 0.04, 0.10),
+        (-0.46, 0.23, 0.13),
+        (0.00, 0.33, 0.14),
+        (0.36, 0.30, 0.14),
+        (0.60, 0.19, 0.15),
     ]
-    beak = make_lathe("bird_beak", beak_profile, beak_gold, segments=12, scale_x=0.85, scale_z=0.75)
-    beak.reparent_to(root)
+    dorsal = make_lathe("bird_dorsal", back_profile, back_col, segments=18, scale_x=1.03, scale_z=0.66)
+    dorsal.reparent_to(body)
 
-    # Glowing sensor optic band on head
-    optic = make_lathe(
-        "bird_optic",
-        [(1.04, 0.19, 0.14), (1.18, 0.18, 0.14)],
-        visor_glow,
-        segments=14,
-        scale_x=1.02,
-        scale_z=0.52,
+    # Rounded avian head with crown cap, cheek plates, glowing dual optic eyes, and conical beak
+    head = body.attach_new_node("bird_head")
+    head.set_pos(0.0, 0.68, 0.18)
+    if perched:
+        head.set_p(-20)
+
+    skull_profile = [
+        (-0.21 * math.cos(a), 0.21 * math.sin(a), 0.0)
+        for a in [i * math.pi / 8.0 for i in range(9)]
+    ]
+    skull = make_lathe("bird_skull", skull_profile, chest_col, segments=18, scale_x=0.94, scale_z=0.92)
+    skull.set_p(90)
+    skull.reparent_to(head)
+
+    crown = make_lathe(
+        "bird_crown",
+        [(-0.21, 0.05, 0.10), (0.0, 0.215, 0.10), (0.20, 0.06, 0.08)],
+        back_col,
+        segments=16,
+        scale_x=1.04,
+        scale_z=0.66,
     )
-    optic.reparent_to(root)
+    crown.reparent_to(head)
 
-    # Swept mechanical inner + outer primary wings
+    # Dark eye-mask + dual glowing circular camera eyes
     for side in (-1, 1):
-        inner = make_swept_wing(
-            f"bird_wing_in_{side}",
-            side=side,
-            span=1.35,
-            root_chord=0.78,
-            tip_chord=0.52,
-            sweep=0.35,
-            dihedral=0.14,
-            thickness=0.11,
-            color=body_col,
-        )
-        inner.set_pos(side * 0.22, 0.18, 0.06)
-        inner.reparent_to(root)
-
-        outer = make_swept_wing(
-            f"bird_wing_out_{side}",
-            side=side,
-            span=1.30,
-            root_chord=0.48,
-            tip_chord=0.14,
-            sweep=0.68,
-            dihedral=0.12,
-            thickness=0.07,
-            color=titanium,
-        )
-        outer.set_pos(side * 1.50, -0.16, 0.20)
-        outer.reparent_to(root)
-
-        # Tail feather fan halves
-        tail = make_swept_wing(
-            f"bird_tail_{side}",
-            side=side,
-            span=0.58,
-            root_chord=0.46,
-            tip_chord=0.20,
-            sweep=0.38,
-            dihedral=0.06,
-            thickness=0.04,
-            color=dark_metal,
-        )
-        tail.set_pos(side * 0.06, -1.05, 0.04)
-        tail.reparent_to(root)
-
-        # Boost thruster nozzles at wing roots
-        thruster = make_lathe(
-            f"thruster_{side}",
-            [(-0.92, 0.08, 0.0), (-0.55, 0.10, 0.0)],
+        socket = make_lathe(
+            f"eye_socket_{side}",
+            [(-0.04, 0.055, 0.0), (0.03, 0.055, 0.0)],
             dark_metal,
-            segments=12,
+            segments=14,
         )
-        thruster.set_pos(side * 0.24, -0.1, -0.04)
-        thruster.reparent_to(root)
+        socket.set_pos(side * 0.165, 0.08, 0.04)
+        socket.set_h(side * -52)
+        socket.reparent_to(head)
+
+        iris = make_lathe(
+            f"eye_iris_{side}",
+            [(0.02, 0.038, 0.0), (0.042, 0.028, 0.0)],
+            eye_glow,
+            segments=14,
+        )
+        iris.set_pos(side * 0.165, 0.08, 0.04)
+        iris.set_h(side * -52)
+        iris.reparent_to(head)
+
+    # Sculpted sharp conical beak
+    beak_profile = [
+        (0.16, 0.095, -0.01),
+        (0.30, 0.055, -0.025),
+        (0.45, 0.006, -0.045),
+    ]
+    beak = make_lathe("bird_beak", beak_profile, beak_col, segments=12, scale_x=0.88, scale_z=0.78)
+    beak.reparent_to(head)
+
+    # Wings: tucked layered feathers when perched vs spread soaring wings in flight
+    for side in (-1, 1):
+        # Glowing cyan LED seam strip at shoulder
+        led = make_box(f"shoulder_led_{side}", 0.05, 0.36, 0.035, led_cyan)
+        led.set_pos(side * 0.31, 0.14, 0.04)
+        led.set_h(side * 10)
+        led.reparent_to(body)
+
+        if perched:
+            # Layered folded wing coverts + stepped primary feather blades hugging flanks
+            covert = make_swept_wing(
+                f"fold_covert_{side}",
+                side=side,
+                span=0.14,
+                root_chord=0.72,
+                tip_chord=0.38,
+                sweep=0.28,
+                dihedral=-0.22,
+                thickness=0.07,
+                color=back_col,
+            )
+            covert.set_pos(side * 0.25, -0.02, 0.12)
+            covert.set_r(side * -62)
+            covert.reparent_to(body)
+
+            for f_i in range(4):
+                f_col = chest_col if f_i == 0 else dark_metal
+                feather = make_box(f"fold_f_{side}_{f_i}", 0.045, 0.72 - f_i * 0.06, 0.11, f_col)
+                feather.set_pos(side * (0.31 - f_i * 0.025), -0.32 - f_i * 0.10, 0.03 - f_i * 0.03)
+                feather.set_hpr(side * 12, -10 - f_i * 3, side * -14)
+                feather.reparent_to(body)
+        else:
+            inner = make_swept_wing(
+                f"bird_wing_in_{side}",
+                side=side,
+                span=1.35,
+                root_chord=0.76,
+                tip_chord=0.48,
+                sweep=0.35,
+                dihedral=0.14,
+                thickness=0.10,
+                color=back_col,
+            )
+            inner.set_pos(side * 0.24, 0.14, 0.06)
+            inner.reparent_to(body)
+
+            outer = make_swept_wing(
+                f"bird_wing_out_{side}",
+                side=side,
+                span=1.30,
+                root_chord=0.46,
+                tip_chord=0.14,
+                sweep=0.68,
+                dihedral=0.12,
+                thickness=0.06,
+                color=chest_col,
+            )
+            outer.set_pos(side * 1.52, -0.20, 0.20)
+            outer.reparent_to(body)
+
+            for f_i in range(4):
+                tip_f = make_box(f"tip_f_{side}_{f_i}", 0.42, 0.11, 0.025, dark_metal)
+                tip_f.set_pos(side * (2.55 + f_i * 0.05), -0.82 - f_i * 0.11, 0.30 + f_i * 0.015)
+                tip_f.set_h(side * (-18 - f_i * 6))
+                tip_f.reparent_to(body)
+
+    # Layered tail feather fan (5 overlapping feathers)
+    for t_i, ang in enumerate((-16, -8, 0, 8, 16)):
+        t_col = back_col if t_i in (1, 3) else dark_metal
+        tf = make_box(f"tail_f_{t_i}", 0.14, 0.68, 0.03, t_col)
+        tf.set_pos(math.sin(math.radians(ang)) * 0.22, -1.02, 0.02)
+        tf.set_h(ang)
+        tf.reparent_to(body)
+
+    # Articulated mechanical legs & 3-toed talons when perched on pedestal
+    if perched:
+        for side in (-1, 1):
+            thigh = make_lathe(
+                f"thigh_{side}",
+                [(-0.14, 0.055, 0.0), (0.12, 0.085, 0.0)],
+                chest_col,
+                segments=10,
+            )
+            thigh.set_pos(side * 0.15, -0.02, 0.50)
+            thigh.set_p(68)
+            thigh.reparent_to(root)
+
+            shin = make_lathe(
+                f"shin_{side}",
+                [(-0.22, 0.028, 0.0), (0.20, 0.032, 0.0)],
+                dark_metal,
+                segments=10,
+            )
+            shin.set_pos(side * 0.15, -0.05, 0.22)
+            shin.set_p(82)
+            shin.reparent_to(root)
+
+            # Mechanical claws gripping turntable
+            for toe_ang in (-26, 0, 26):
+                toe = make_box(f"toe_{side}_{toe_ang}", 0.032, 0.19, 0.028, dark_metal)
+                toe.set_pos(side * 0.15 + math.sin(math.radians(toe_ang)) * 0.06, 0.04, 0.02)
+                toe.set_h(toe_ang)
+                toe.reparent_to(root)
+            rear_claw = make_box(f"rear_claw_{side}", 0.032, 0.13, 0.028, dark_metal)
+            rear_claw.set_pos(side * 0.15, -0.10, 0.02)
+            rear_claw.reparent_to(root)
 
     # Aerodynamic bomb pods mounted under belly
     cols = min(bomb_count, 3)
     for i in range(bomb_count):
         row = i // 3
         col_idx = i % 3
-        ox = (col_idx - (cols - 1) * 0.5) * 0.22
+        ox = (col_idx - (cols - 1) * 0.5) * 0.20
         bomb_profile = [
-            (-0.24, 0.01, 0.0),
-            (-0.15, 0.075, 0.0),
-            (0.15, 0.075, 0.0),
-            (0.24, 0.01, 0.0),
+            (-0.22, 0.01, 0.0),
+            (-0.14, 0.068, 0.0),
+            (0.14, 0.068, 0.0),
+            (0.22, 0.01, 0.0),
         ]
         bomb = make_lathe(f"bomb_{i}", bomb_profile, (0.94, 0.24, 0.16, 1.0), segments=10)
-        bomb.set_pos(ox, 0.22 - row * 0.48, -0.28)
-        bomb.reparent_to(root)
+        bomb.set_pos(ox, 0.16 - row * 0.44, -0.34)
+        bomb.reparent_to(body)
 
     return root
 
@@ -652,8 +768,8 @@ def build_control_room(bird: BirdSpec, bomb_count: int) -> tuple[NodePath, NodeP
         )
     )
     sky_plane.reparent_to(room)
-    sky_plane.set_pos(-3.8, 22.0, 2.85)
-    sky_plane.set_hpr(-52, 14, -22)
+    sky_plane.set_pos(-12.5, 29.0, 4.4)
+    sky_plane.set_hpr(-56, 12, -20)
 
     # Sleek VR Goggle Headset resting on desk stand (no weird floating beige sphere!)
     head_np = room.attach_new_node("operator_head")
@@ -672,19 +788,32 @@ def build_control_room(bird: BirdSpec, bomb_count: int) -> tuple[NodePath, NodeP
     vr_lens.set_pos(0, 0.18, 0.02)
     vr_lens.reparent_to(head_np)
 
-    # Heroic Center-Right Launch Rail Pedestal + Mechanical Bird
-    pedestal = make_box("launch_pedestal", 1.8, 4.4, 0.24, trim_col)
-    pedestal.set_pos(1.4, 6.8, 1.15)
-    pedestal.reparent_to(room)
-    rail = make_box("launch_rail", 0.30, 4.6, 0.09, (0.28, 0.90, 1.0, 1.0))
-    rail.set_pos(1.4, 6.8, 1.32)
-    rail.reparent_to(room)
+    # Glowing Circular Cyber-Turntable Pedestal + Perched Mechanical Bird
+    ped_root = room.attach_new_node("turntable_pedestal")
+    ped_root.set_pos(1.15, 6.0, 1.15)
+    disc_base = make_lathe(
+        "turntable_base",
+        [(-0.22, 1.48, 0.0), (0.0, 1.42, 0.0), (0.14, 1.24, 0.0), (0.16, 0.02, 0.0)],
+        (0.14, 0.17, 0.22, 1.0),
+        segments=32,
+    )
+    disc_base.set_p(90)
+    disc_base.reparent_to(ped_root)
 
-    room_bird_np = build_mechanical_bird(bird, bomb_count)
+    glow_ring = make_lathe(
+        "turntable_glow",
+        [(0.06, 1.32, 0.0), (0.12, 1.30, 0.0)],
+        (0.24, 0.92, 1.0, 1.0),
+        segments=32,
+    )
+    glow_ring.set_p(90)
+    glow_ring.reparent_to(ped_root)
+
+    room_bird_np = build_mechanical_bird(bird, bomb_count, perched=True)
     room_bird_np.reparent_to(room)
-    room_bird_np.set_pos(1.4, 6.5, 1.82)
-    room_bird_np.set_h(-18)
-    room_bird_np.set_scale(0.84)
+    room_bird_np.set_pos(1.15, 6.0, 1.31)
+    room_bird_np.set_h(-42)
+    room_bird_np.set_scale(1.18)
 
     return room, head_np, room_bird_np
 
@@ -946,25 +1075,265 @@ def build_cloud_layer(seed: int) -> NodePath:
     return clouds
 
 
-def build_crash_fx_cluster(is_crash: bool) -> NodePath:
-    """Build billowing smoke & fire spheres attached to a struck passenger plane."""
-    fx = NodePath("crash_fx")
-    count = 9 if is_crash else 5
-    rng = random.Random(99 if is_crash else 41)
-    for i in range(count):
-        is_fire = is_crash and (i % 2 == 0)
-        col = (0.98, 0.42, 0.12, 0.92) if is_fire else (0.22, 0.24, 0.28, 0.84)
-        rad = rng.uniform(2.2, 4.8) if is_crash else rng.uniform(1.5, 3.2)
-        puff = make_lathe(
-            f"smoke_{i}",
-            [(-rad, 0.2, 0.0), (0.0, rad, 0.0), (rad, 0.2, 0.0)],
-            col,
-            segments=10,
+_EXPLOSION_TEX_CACHE: dict[str, Texture] = {}
+
+
+def _get_explosion_textures() -> dict[str, Texture]:
+    """Generate and cache smooth Gaussian-feathered fireball, soot smoke, and shockwave textures."""
+    if _EXPLOSION_TEX_CACHE:
+        return _EXPLOSION_TEX_CACHE
+
+    size = 128
+    fire_img = PNMImage(size, size, 4)
+    smoke_img = PNMImage(size, size, 4)
+    ring_img = PNMImage(size, size, 4)
+    half = (size - 1) * 0.5
+
+    for y in range(size):
+        ny = (y - half) / half
+        for x in range(size):
+            nx = (x - half) / half
+            r = math.hypot(nx, ny)
+            ang = math.atan2(ny, nx)
+            # Soft multi-octave cloud edge variation
+            turb = (
+                0.08 * math.sin(nx * 5.4 + ny * 4.1)
+                + 0.05 * math.cos(nx * 9.8 - ny * 7.6)
+                + 0.04 * math.sin(ang * 4.0 + r * 5.0)
+            )
+            rt = max(0.0, r + turb * r)
+
+            # Smooth radial envelope guaranteed to hit 0 cleanly before image border
+            border_fade = max(0.0, min(1.0, (0.96 - r) / 0.24))
+            gauss = math.exp(-rt * rt * 5.2) * border_fade
+
+            # Fireball: rich glowing core -> vivid orange-red -> dark smoky rim
+            core = math.exp(-rt * rt * 10.5)
+            fr = min(1.0, 0.72 + 0.28 * core)
+            fg = min(1.0, 0.16 + 0.68 * core)
+            fb = min(1.0, 0.04 + 0.52 * (core ** 2))
+            fire_img.set_xel(x, y, fr, fg, fb)
+            fire_img.set_alpha(x, y, min(0.92, gauss * 1.15))
+
+            # Billowing dark charcoal smoke puff with subtle warm scattering
+            shade = 0.12 + 0.14 * max(0.0, 0.45 - ny) + 0.08 * math.exp(-rt * rt * 3.5)
+            smoke_img.set_xel(x, y, shade * 1.06, shade * 0.98, shade * 0.94)
+            smoke_img.set_alpha(x, y, min(0.84, math.exp(-rt * rt * 3.8) * border_fade * 0.95))
+
+            # Expanding thin luminous shockwave ring
+            dr = abs(r - 0.72)
+            ring_a = math.exp(-(dr * dr) / 0.0045) * border_fade
+            ring_img.set_xel(x, y, 1.0, 0.86, 0.64)
+            ring_img.set_alpha(x, y, ring_a * 0.72)
+
+    for key, img in (("fire", fire_img), ("smoke", smoke_img), ("ring", ring_img)):
+        tex = Texture(f"exp_{key}")
+        tex.load(img)
+        tex.setMinfilter(SamplerState.FT_linear)
+        tex.setMagfilter(SamplerState.FT_linear)
+        tex.setWrapU(SamplerState.WM_clamp)
+        tex.setWrapV(SamplerState.WM_clamp)
+        _EXPLOSION_TEX_CACHE[key] = tex
+    return _EXPLOSION_TEX_CACHE
+
+
+class ExplosionEffect:
+    """Realistic multi-layer billboard fireball, shockwave, sparks, and billowing smoke plume."""
+
+    def __init__(self, parent: NodePath, origin_pos: list[float], is_crash: bool, seed: int = 101):
+        self.root = parent.attach_new_node("explosion_fx")
+        self.is_crash = is_crash
+        self.rng = random.Random(seed)
+        self.textures = _get_explosion_textures()
+        self.particles: list[dict] = []
+        self.sparks: list[dict] = []
+        self.emit_accum = 0.0
+        self.elapsed = 0.0
+
+        self.spark_np = self.root.attach_new_node("sparks_root")
+        self._spawn_initial_burst(origin_pos)
+
+    def _make_billboard_card(self, tex_key: str, additive: bool) -> NodePath:
+        cm = CardMaker("fx_quad")
+        cm.set_frame(-1.0, 1.0, -1.0, 1.0)
+        np = self.root.attach_new_node(cm.generate())
+        np.set_texture(self.textures[tex_key])
+        np.set_transparency(TransparencyAttrib.M_alpha)
+        if additive:
+            np.set_attrib(ColorBlendAttrib.make(ColorBlendAttrib.M_add))
+        np.set_billboard_point_eye()
+        np.set_depth_write(False)
+        np.set_light_off()
+        return np
+
+    def _spawn_particle(
+        self,
+        tex_key: str,
+        pos: list[float],
+        vel: list[float],
+        start_scale: float,
+        end_scale: float,
+        life: float,
+        color: tuple[float, float, float, float],
+        additive: bool,
+    ):
+        np = self._make_billboard_card(tex_key, additive=additive)
+        np.set_pos(*pos)
+        np.set_scale(start_scale)
+        np.set_color_scale(*color)
+        np.set_r(self.rng.uniform(0, 360))
+        self.particles.append({
+            "np": np,
+            "pos": list(pos),
+            "vel": list(vel),
+            "s0": start_scale,
+            "s1": end_scale,
+            "age": 0.0,
+            "life": life,
+            "color": color,
+        })
+
+    def _spawn_initial_burst(self, origin: list[float]):
+        # Subtle expanding shockwave ring + brief core flash
+        self._spawn_particle(
+            "ring",
+            origin,
+            [0.0, 0.0, 0.0],
+            start_scale=2.0,
+            end_scale=28.0 if self.is_crash else 16.0,
+            life=0.40,
+            color=(1.0, 0.88, 0.68, 0.78),
+            additive=True,
         )
-        puff.set_pos(rng.uniform(-6.0, 6.0), rng.uniform(-14.0, 6.0), rng.uniform(-1.5, 4.0))
-        puff.set_transparency(TransparencyAttrib.M_alpha)
-        puff.reparent_to(fx)
-    return fx
+        self._spawn_particle(
+            "fire",
+            origin,
+            [0.0, 0.0, 0.0],
+            start_scale=2.5,
+            end_scale=11.0 if self.is_crash else 6.5,
+            life=0.28,
+            color=(1.0, 0.90, 0.72, 0.90),
+            additive=True,
+        )
+
+        # Layered alpha-blended orange-crimson fireball puffs (rich dark soot contrast, never flat yellow!)
+        n_fire = 12 if self.is_crash else 5
+        for _ in range(n_fire):
+            vx = self.rng.uniform(-12, 12)
+            vy = self.rng.uniform(-12, 12)
+            vz = self.rng.uniform(-6, 12)
+            self._spawn_particle(
+                "fire",
+                [origin[0] + self.rng.uniform(-2, 2), origin[1] + self.rng.uniform(-2, 2), origin[2] + self.rng.uniform(-1.5, 1.5)],
+                [vx, vy, vz],
+                start_scale=self.rng.uniform(2.2, 4.0),
+                end_scale=self.rng.uniform(8.5, 14.0) if self.is_crash else self.rng.uniform(5.0, 8.5),
+                life=self.rng.uniform(0.55, 1.05),
+                color=(1.0, self.rng.uniform(0.75, 0.95), 0.70, 0.90),
+                additive=False,
+            )
+
+        for _ in range(12):
+            self._spawn_particle(
+                "smoke",
+                [origin[0] + self.rng.uniform(-3, 3), origin[1] + self.rng.uniform(-3, 3), origin[2] + self.rng.uniform(-2, 2)],
+                [self.rng.uniform(-7, 7), self.rng.uniform(-7, 7), self.rng.uniform(2, 9)],
+                start_scale=3.5,
+                end_scale=self.rng.uniform(11.0, 18.0),
+                life=self.rng.uniform(1.4, 2.4),
+                color=(0.45, 0.44, 0.44, 0.88),
+                additive=False,
+            )
+
+        # High-velocity glowing sparks & debris streaks
+        n_sparks = 24 if self.is_crash else 12
+        for _ in range(n_sparks):
+            self.sparks.append({
+                "pos": list(origin),
+                "vel": [self.rng.uniform(-36, 36), self.rng.uniform(-36, 36), self.rng.uniform(-14, 30)],
+                "age": 0.0,
+                "life": self.rng.uniform(0.65, 1.35),
+            })
+
+    def update(self, dt: float, emit_pos: list[float]):
+        self.elapsed += dt
+        self.emit_accum += dt
+
+        # Continuous trailing smoke & fire plumes behind falling plane
+        emit_interval = 0.045 if self.is_crash else 0.075
+        while self.emit_accum >= emit_interval:
+            self.emit_accum -= emit_interval
+            self._spawn_particle(
+                "smoke",
+                [emit_pos[0] + self.rng.uniform(-2.2, 2.2), emit_pos[1] + self.rng.uniform(-2.2, 2.2), emit_pos[2] + self.rng.uniform(-1.5, 1.5)],
+                [self.rng.uniform(-3, 3), self.rng.uniform(-3, 3), self.rng.uniform(3, 8)],
+                start_scale=3.2,
+                end_scale=self.rng.uniform(10.0, 16.0),
+                life=self.rng.uniform(1.2, 2.0),
+                color=(0.38, 0.37, 0.38, 0.82),
+                additive=False,
+            )
+            if self.is_crash and self.rng.random() < 0.85:
+                self._spawn_particle(
+                    "fire",
+                    [emit_pos[0] + self.rng.uniform(-2.0, 2.0), emit_pos[1] + self.rng.uniform(-2.0, 2.0), emit_pos[2] + self.rng.uniform(-1.0, 1.5)],
+                    [self.rng.uniform(-3, 3), self.rng.uniform(-3, 3), self.rng.uniform(2, 6)],
+                    start_scale=3.2,
+                    end_scale=8.8,
+                    life=0.65,
+                    color=(1.0, 0.86, 0.72, 0.94),
+                    additive=True,
+                )
+
+        alive = []
+        for p in self.particles:
+            p["age"] += dt
+            t = p["age"] / p["life"]
+            if t >= 1.0:
+                p["np"].removeNode()
+                continue
+            for axis in range(3):
+                p["pos"][axis] += p["vel"][axis] * dt
+                p["vel"][axis] *= max(0.0, 1.0 - 1.6 * dt)
+            s = p["s0"] + (p["s1"] - p["s0"]) * (1.0 - (1.0 - t) ** 2)
+            alpha = p["color"][3] * ((1.0 - t) ** 1.4)
+            p["np"].set_pos(*p["pos"])
+            p["np"].set_scale(s)
+            p["np"].set_color_scale(p["color"][0], p["color"][1], p["color"][2], alpha)
+            alive.append(p)
+        self.particles = alive
+
+        # Update glowing debris sparks
+        self.spark_np.node().removeAllChildren()
+        ls = LineSegs("sparks")
+        ls.set_thickness(2.2)
+        alive_sparks = []
+        for sp in self.sparks:
+            sp["age"] += dt
+            t = sp["age"] / sp["life"]
+            if t >= 1.0:
+                continue
+            sp["vel"][2] -= 22.0 * dt  # gravity on debris
+            old = list(sp["pos"])
+            for axis in range(3):
+                sp["pos"][axis] += sp["vel"][axis] * dt
+            a = 1.0 - t
+            ls.set_color(1.0, 0.72 * a + 0.15, 0.20 * a, a)
+            ls.move_to(*old)
+            ls.draw_to(
+                sp["pos"][0] + sp["vel"][0] * 0.035,
+                sp["pos"][1] + sp["vel"][1] * 0.035,
+                sp["pos"][2] + sp["vel"][2] * 0.035,
+            )
+            alive_sparks.append(sp)
+        self.sparks = alive_sparks
+        if alive_sparks:
+            snp = self.spark_np.attach_new_node(ls.create())
+            snp.set_transparency(TransparencyAttrib.M_alpha)
+            snp.set_attrib(ColorBlendAttrib.make(ColorBlendAttrib.M_add))
+
+    def destroy(self):
+        self.root.removeNode()
 
 
 def build_goggle_crack_texture(width: int = 512, height: int = 256) -> Texture:

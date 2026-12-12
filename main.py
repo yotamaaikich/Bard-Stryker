@@ -55,11 +55,11 @@ from hud_overlay import (
     make_ui_panel,
 )
 from scene_builders import (
+    ExplosionEffect,
     apply_weather_atmosphere,
     build_cloud_layer,
     build_cockpit_bird_frame,
     build_control_room,
-    build_crash_fx_cluster,
     build_mechanical_bird,
     build_passenger_plane,
     build_terrain_patch,
@@ -124,7 +124,7 @@ class BirdStrikerApp(ShowBase):
         self.room_head_np: NodePath | None = None
         self.room_bird_np: NodePath | None = None
         self.chase_bird_np: NodePath | None = None
-        self.crash_fx_np: NodePath | None = None
+        self.explosion_fx: ExplosionEffect | None = None
         self.world_root = self.render.attach_new_node("world_root")
         self.terrain_np: NodePath | None = None
         self.cloud_np: NodePath | None = None
@@ -788,11 +788,14 @@ class BirdStrikerApp(ShowBase):
         if self.rain_np is not None:
             self.rain_np.removeNode()
             self.rain_np = None
+        if self.explosion_fx is not None:
+            self.explosion_fx.destroy()
+            self.explosion_fx = None
         self.render.clearFog()
         self.set_background_color(0.28, 0.52, 0.82, 1.0)
-        # Heroic 3rd-person camera framing the Control Room launch bay, mechanical bird & city skyline
-        self.cam.set_pos(3.6, -0.5, 2.75)
-        self.cam.look_at(0.6, 5.8, 1.55)
+        # Heroic 3rd-person camera framing the Control Room, glowing turntable & perched mechanical bird
+        self.cam.set_pos(3.2, 1.6, 2.55)
+        self.cam.look_at(0.75, 6.0, 1.78)
         self.camLens.setFov(62)
         self.hangar_ui.show()
         self._refresh_hangar_ui()
@@ -875,7 +878,9 @@ class BirdStrikerApp(ShowBase):
 
         if self.target_np is not None:
             self.target_np.removeNode()
-        self.crash_fx_np = None
+        if self.explosion_fx is not None:
+            self.explosion_fx.destroy()
+            self.explosion_fx = None
         self.target_np = build_passenger_plane(self.target.size)
         self.target_np.reparent_to(self.world_root)
         self.target_np.set_pos(*self.target.pos)
@@ -1008,16 +1013,18 @@ class BirdStrikerApp(ShowBase):
             self._finish_impact_sequence()
             return
 
-        # Enter dramatic screen-crash + falling plane animation!
+        # Enter dramatic screen-crash + volumetric explosion + falling plane animation!
         self.mode = "IMPACT_SEQUENCE"
         self.impact_t = 0.0
         self.impact_origin_pos = list(self.state.pos)
         self.impact_plane_hpr = [self.target.heading_deg, 0.0, 0.0]
-        if self.target_np is not None:
-            if self.crash_fx_np is not None:
-                self.crash_fx_np.removeNode()
-            self.crash_fx_np = build_crash_fx_cluster(result.outcome == "CRASH")
-            self.crash_fx_np.reparent_to(self.target_np)
+        if self.explosion_fx is not None:
+            self.explosion_fx.destroy()
+        self.explosion_fx = ExplosionEffect(
+            self.world_root,
+            origin_pos=list(self.state.pos),
+            is_crash=(result.outcome == "CRASH"),
+        )
         self.hud.set_crash_glitch(1.0, "機体大破！")
 
     def _finish_impact_sequence(self):
@@ -1352,7 +1359,8 @@ class BirdStrikerApp(ShowBase):
         self.state.speed = bird.base_speed
 
         if self.room_bird_np is not None:
-            self.room_bird_np.set_pos(1.4, 6.5, 1.82)
+            self.room_bird_np.set_pos(1.15, 6.0, 1.31)
+            self.room_bird_np.set_h(-42)
 
         self._spawn_next_target()
 
@@ -1478,9 +1486,9 @@ class BirdStrikerApp(ShowBase):
             self.cam.look_at(lx, ly, lz)
             self.camLens.setFov(62 + 16 * ease)
 
-            # Mechanical bird launches down the rail toward the open window
+            # Mechanical bird lifts off from the circular pedestal toward the open window
             if self.room_bird_np is not None:
-                self.room_bird_np.set_pos(1.4, 6.5 + ease * 7.5, 1.82 + ease * 0.45)
+                self.room_bird_np.set_pos(1.15, 6.0 + ease * 7.5, 1.31 + ease * 1.15)
 
             self.hud.set_goggle_don_progress(t * 0.85, "VRゴーグル装着中...")
         else:
@@ -1538,9 +1546,8 @@ class BirdStrikerApp(ShowBase):
         self.target_np.set_pos(*self.target.pos)
         self.target_np.set_hpr(*self.impact_plane_hpr)
 
-        if self.crash_fx_np is not None:
-            self.crash_fx_np.set_r(self.crash_fx_np.get_r() + 95.0 * dt_c)
-            self.crash_fx_np.set_scale(1.0 + p * 0.85)
+        if self.explosion_fx is not None:
+            self.explosion_fx.update(dt_c, emit_pos=self.target.pos)
 
         if p < 0.18:
             # Phase 1: Visor impact crash & screen glitch shake
@@ -1552,13 +1559,14 @@ class BirdStrikerApp(ShowBase):
             )
             self.hud.set_crash_glitch(1.0 - (p / 0.18) * 0.25, "衝撃検知 // 機体クラッシュ!!")
         else:
-            # Phase 2: Pull back to dramatic chase camera watching the plane fall
+            # Phase 2: Pull back to dramatic chase camera watching the plane burn & fall cleanly!
+            self.hud.set_visible(False)
             if self.cockpit_np is not None:
                 self.cockpit_np.hide()
-            self.hud.set_crash_glitch(max(0.0, 0.75 * (1.0 - (p - 0.18) / 0.35)), "")
-            cam_x = self.target.pos[0] + 38.0
-            cam_y = self.target.pos[1] - 52.0
-            cam_z = self.target.pos[2] + 20.0
+            self.hud.set_crash_glitch(max(0.0, 0.55 * (1.0 - (p - 0.18) / 0.30)), "")
+            cam_x = self.target.pos[0] + 42.0
+            cam_y = self.target.pos[1] - 58.0
+            cam_z = self.target.pos[2] + 22.0
             self.cam.set_pos(cam_x, cam_y, cam_z)
             self.cam.look_at(self.target_np)
             self.camLens.setFov(72)
@@ -1571,7 +1579,10 @@ class BirdStrikerApp(ShowBase):
 
         if self.mode == "HANGAR":
             if self.room_bird_np is not None:
-                self.room_bird_np.set_z(1.82 + math.sin(task.time * 2.4) * 0.04)
+                if self.hangar_step == 0:
+                    self.room_bird_np.set_h(-42)
+                else:
+                    self.room_bird_np.set_h(-42 + math.sin(task.time * 0.8) * 28.0)
             return task.cont
 
         if self.mode == "GOGGLE_TRANSITION":

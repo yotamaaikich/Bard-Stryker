@@ -280,15 +280,7 @@ class GoggleHUD:
         self.font = font
         self.root2d = base.aspect2d.attach_new_node("goggle_hud_root")
 
-        # Full-screen VR goggle lens mask on render2d
-        cm = CardMaker("goggle_mask_card")
-        cm.set_frame(-1, 1, -1, 1)
-        self.mask_card = base.render2d.attach_new_node(cm.generate())
-        self.mask_card.set_texture(build_goggle_vignette_texture())
-        self.mask_card.set_transparency(TransparencyAttrib.M_alpha)
-        self.mask_card.set_bin("fixed", 5)
-
-        # Red/amber flash overlay for boost / turbulence / low battery
+        # Subtle HUD edge FX overlay (boost / turbulence / low battery) — full unobstructed screen!
         cm_fx = CardMaker("goggle_fx_card")
         cm_fx.set_frame(-1, 1, -1, 1)
         self.fx_card = base.render2d.attach_new_node(cm_fx.generate())
@@ -547,11 +539,9 @@ class GoggleHUD:
     def set_visible(self, visible: bool):
         if visible:
             self.root2d.show()
-            self.mask_card.show()
             self.fx_card.show()
         else:
             self.root2d.hide()
-            self.mask_card.hide()
             self.fx_card.hide()
             self.crack_card.hide()
 
@@ -561,7 +551,6 @@ class GoggleHUD:
         if a <= 0.02:
             self.crack_card.hide()
             return
-        self.mask_card.show()
         self.fx_card.show()
         self.crack_card.show()
         self.crack_card.set_color_scale(1.0, 0.85, 0.85, a)
@@ -571,23 +560,19 @@ class GoggleHUD:
             self.alert_text.setText(status_msg)
 
     def set_goggle_don_progress(self, progress: float, status_msg: str = ""):
-        """Animate VR goggle mask closing onto eyes (0.0 open -> 1.0 fitted)."""
+        """Fade in fullscreen HUD smoothly during 3P->1P transition."""
         p = max(0.0, min(1.0, progress))
-        self.mask_card.show()
         self.fx_card.show()
-        scale = 1.95 - 0.95 * (p * p * (3.0 - 2.0 * p))
-        self.mask_card.set_scale(scale)
-        self.mask_card.set_color_scale(1, 1, 1, min(1.0, 0.25 + p * 0.75))
-        if p > 0.60:
+        self.fx_card.set_color(0.15, 0.78, 1.0, 0.14 * (1.0 - p))
+        if p > 0.45:
             self.root2d.show()
-            self.root2d.set_color_scale(1, 1, 1, (p - 0.60) / 0.40)
+            self.root2d.set_color_scale(1, 1, 1, (p - 0.45) / 0.55)
             self.alert_text.setText(status_msg)
         else:
             self.root2d.hide()
 
     def reset_goggle_scale(self):
-        self.mask_card.set_scale(1.0)
-        self.mask_card.set_color_scale(1, 1, 1, 1)
+        self.fx_card.set_color(0.0, 0.0, 0.0, 0.0)
         self.root2d.set_color_scale(1, 1, 1, 1)
 
     def update(
