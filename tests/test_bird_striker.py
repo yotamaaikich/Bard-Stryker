@@ -18,6 +18,7 @@ from game_logic import (
     check_segment_plane_hit,
     compute_energy_drain_rate,
     detect_plane_hit_part,
+    estimate_live_strike_prediction,
     evaluate_strike,
     generate_plane_target,
     step_elytra_physics,
@@ -179,6 +180,14 @@ def test_head_on_spawn_and_hit_parts():
     res_ws = evaluate_strike(plane, bird, bomb, cap, impact_speed=75.0, hit_part=HIT_PART_SPECS["WINDSHIELD"])
     res_fus = evaluate_strike(plane, bird, bomb, cap, impact_speed=75.0, hit_part=HIT_PART_SPECS["FUSELAGE"])
     assert res_ws.total_points > res_fus.total_points
+
+    # Live strike prediction reflects aimed part (windshield crash vs fuselage emergency landing)
+    pred_ws, p_ws, req = estimate_live_strike_prediction(plane, bomb, bird_speed=65.0, aimed_part=HIT_PART_SPECS["WINDSHIELD"])
+    pred_fus, p_fus, _ = estimate_live_strike_prediction(plane, bomb, bird_speed=65.0, aimed_part=HIT_PART_SPECS["FUSELAGE"])
+    assert p_ws > p_fus
+    assert pred_ws == "CRASH"
+    assert pred_fus == "EMERGENCY_LANDING"
+    assert req == plane.size.crash_threshold
 
 
 def test_wake_turbulence_can_destroy_bird():

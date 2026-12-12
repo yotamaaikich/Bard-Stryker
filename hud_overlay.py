@@ -26,6 +26,7 @@ from game_logic import (
     HitPartSpec,
     PlaneTarget,
     compute_energy_drain_rate,
+    estimate_live_strike_prediction,
     rating_description,
     rating_grade_from_score,
 )
@@ -189,8 +190,8 @@ class GoggleHUD:
         # Center alert banner (wake turbulence, boost, low battery)
         self.alert_text = OnscreenText(
             text="",
-            pos=(0, 0.42),
-            scale=0.048,
+            pos=(0, 0.58),
+            scale=0.044,
             fg=(1.0, 0.35, 0.25, 1.0),
             shadow=(0, 0, 0, 0.95),
             align=TextNode.ACenter,
@@ -223,6 +224,17 @@ class GoggleHUD:
             font=font,
             parent=self.root2d,
             mayChange=True,
+        )
+
+        # Live in-flight 7-part aircraft scan & prediction widget
+        self.live_scanner = AircraftAnalysisWidget(
+            parent=self.root2d,
+            font=font,
+            hit_part_id="FUSELAGE",
+            center_x=-0.73,
+            center_z=0.33,
+            scale=0.62,
+            live_mode=True,
         )
 
         self.set_visible(False)
@@ -384,6 +396,27 @@ class GoggleHUD:
         else:
             self.aim_part_text.setText("")
 
+        outcome, est_power, req_power = estimate_live_strike_prediction(
+            target=target,
+            bomb_load=bomb_load,
+            bird_speed=state.speed,
+            aimed_part=aimed_part,
+        )
+        if aimed_part is not None:
+            if outcome == "CRASH":
+                f_txt = f"予測: 墜落可能 ({est_power:.0f}/{req_power:.0f})"
+                f_col = (0.30, 0.96, 0.62, 1.0)
+            else:
+                f_txt = f"予測: 不時着注意 ({est_power:.0f}/{req_power:.0f})"
+                f_col = (1.0, 0.72, 0.24, 1.0)
+            self.live_scanner.set_highlighted_part(aimed_part.id, footer_override=f_txt, footer_color=f_col)
+        else:
+            self.live_scanner.set_highlighted_part(
+                None,
+                footer_override=f"スキャン中... 必要破壊力 {req_power:.0f}",
+                footer_color=(0.65, 0.88, 1.0, 0.95),
+            )
+
         # Project target 3D point to 2D goggle bracket
         p_cam = self.base.cam.get_relative_point(self.base.render, target_np.get_pos())
         p2d = Point2()
@@ -470,21 +503,36 @@ class AircraftAnalysisWidget:
         ("TAIL", (0.0, -0.365), TextNode.ACenter),
     ]
 
-    def __init__(self, parent, font, hit_part_id: HitPartId, center_x: float, center_z: float):
+    def __init__(
+        self,
+        parent,
+        font,
+        hit_part_id: HitPartId | None,
+        center_x: float,
+        center_z: float,
+        scale: float = 1.0,
+        live_mode: bool = False,
+    ):
         self.root = parent.attach_new_node("aircraft_analysis_diagram")
         self.root.set_pos(center_x, 0, center_z)
+        self.root.set_scale(scale)
+        self.live_mode = live_mode
+        self.part_frames: dict[HitPartId, DirectFrame] = {}
+        self.part_labels: dict[HitPartId, OnscreenText] = {}
+        self.outline_np: NodePath | None = None
 
         # Blueprint frame
         DirectFrame(
-            frameColor=(0.03, 0.07, 0.12, 0.94),
-            frameSize=(-0.42, 0.42, -0.50, 0.46),
+            frameColor=(0.03, 0.07, 0.12, 0.76 if live_mode else 0.94),
+            frameSize=(-0.42, 0.42, -0.52, 0.46),
             parent=self.root,
         )
 
+        title = "リアルタイム機体スキャン" if live_mode else "機体部位スキャン分析 (DAMAGE ANALYSIS)"
         OnscreenText(
-            text="機体部位スキャン分析 (DAMAGE ANALYSIS)",
+            text=title,
             pos=(0, 0.405),
-            scale=0.034,
+            scale=0.046 if live_mode else 0.034,
             fg=(0.45, 0.92, 1.0, 1.0),
             align=TextNode.ACenter,
             font=font,
@@ -503,59 +551,93 @@ class AircraftAnalysisWidget:
         grid_np = self.root.attach_new_node(ls.create())
         grid_np.set_transparency(TransparencyAttrib.M_alpha)
 
-        # Render each of the 7 hit zones; highlight the struck zone
+        # Render each of the 7 hit zones
         for pid, (l, r, b, t) in self.PART_BOXES.items():
-            is_hit = pid == hit_part_id
-            if is_hit:
-                col = (0.98, 0.24, 0.18, 0.94)
-            elif pid in ("LEFT_ENGINE", "RIGHT_ENGINE"):
-                col = (0.24, 0.42, 0.56, 0.85)
-            else:
-                col = (0.14, 0.28, 0.40, 0.82)
-            DirectFrame(
-                frameColor=col,
+            frame = DirectFrame(
+                frameColor=(0.14, 0.28, 0.40, 0.82),
                 frameSize=(l, r, b, t),
                 parent=self.root,
             )
-
-        # Target reticle box around the hit part
-        hl, hr, hb, ht = self.PART_BOXES[hit_part_id]
-        r_ls = LineSegs("hit_outline")
-        r_ls.set_thickness(2.6)
-        r_ls.set_color(1.0, 0.92, 0.25, 1.0)
-        pad = 0.015
-        r_ls.move_to(hl - pad, 0, hb - pad)
-        r_ls.draw_to(hr + pad, 0, hb - pad)
-        r_ls.draw_to(hr + pad, 0, ht + pad)
-        r_ls.draw_to(hl - pad, 0, ht + pad)
-        r_ls.draw_to(hl - pad, 0, hb - pad)
-        self.root.attach_new_node(r_ls.create())
+            self.part_frames[pid] = frame
 
         # Part labels
         for pid, (lx, lz), align in self.PART_LABELS:
             spec = HIT_PART_SPECS[pid]
-            is_hit = pid == hit_part_id
-            txt = f"▶{spec.name_jp}[HIT]" if is_hit else spec.name_jp
-            fg = (1.0, 0.92, 0.30, 1.0) if is_hit else (0.70, 0.86, 0.96, 0.88)
-            OnscreenText(
-                text=txt,
+            lbl = OnscreenText(
+                text=spec.name_jp,
                 pos=(lx, lz),
-                scale=0.027 if is_hit else 0.024,
-                fg=fg,
+                scale=0.035 if live_mode else 0.025,
+                fg=(0.70, 0.86, 0.96, 0.88),
                 shadow=(0, 0, 0, 0.95),
                 align=align,
                 font=font,
                 parent=self.root,
+                mayChange=True,
             )
+            self.part_labels[pid] = lbl
 
-        # Analysis footer readout
-        hit_spec = HIT_PART_SPECS[hit_part_id]
-        OnscreenText(
-            text=f"検出部位: 【{hit_spec.name_jp}】  威力+{hit_spec.crash_bonus:.0f}  倍率x{hit_spec.score_multiplier:.2f}",
-            pos=(0, -0.455),
-            scale=0.029,
+        self.footer_text = OnscreenText(
+            text="",
+            pos=(0, -0.465),
+            scale=0.042 if live_mode else 0.029,
             fg=(1.0, 0.65, 0.35, 1.0),
             align=TextNode.ACenter,
             font=font,
             parent=self.root,
+            mayChange=True,
         )
+
+        self.set_highlighted_part(hit_part_id)
+
+    def set_highlighted_part(
+        self,
+        hit_part_id: HitPartId | None,
+        footer_override: str | None = None,
+        footer_color: tuple[float, float, float, float] | None = None,
+    ):
+        for pid, frame in self.part_frames.items():
+            is_hit = pid == hit_part_id
+            if is_hit:
+                frame["frameColor"] = (0.98, 0.32, 0.16, 0.95)
+            elif pid in ("LEFT_ENGINE", "RIGHT_ENGINE"):
+                frame["frameColor"] = (0.24, 0.42, 0.56, 0.85)
+            else:
+                frame["frameColor"] = (0.14, 0.28, 0.40, 0.82)
+
+        for pid, lbl in self.part_labels.items():
+            spec = HIT_PART_SPECS[pid]
+            if pid == hit_part_id:
+                tag = "LOCK" if self.live_mode else "HIT"
+                lbl.setText(f"▶{spec.name_jp}[{tag}]")
+                lbl.setFg((1.0, 0.92, 0.30, 1.0))
+            else:
+                lbl.setText(spec.name_jp)
+                lbl.setFg((0.70, 0.86, 0.96, 0.88))
+
+        if self.outline_np is not None:
+            self.outline_np.removeNode()
+            self.outline_np = None
+
+        if hit_part_id is not None:
+            hl, hr, hb, ht = self.PART_BOXES[hit_part_id]
+            r_ls = LineSegs("hit_outline")
+            r_ls.set_thickness(2.6)
+            r_ls.set_color(1.0, 0.92, 0.25, 1.0)
+            pad = 0.015
+            r_ls.move_to(hl - pad, 0, hb - pad)
+            r_ls.draw_to(hr + pad, 0, hb - pad)
+            r_ls.draw_to(hr + pad, 0, ht + pad)
+            r_ls.draw_to(hl - pad, 0, ht + pad)
+            r_ls.draw_to(hl - pad, 0, hb - pad)
+            self.outline_np = self.root.attach_new_node(r_ls.create())
+
+        if footer_override is not None:
+            self.footer_text.setText(footer_override)
+            if footer_color is not None:
+                self.footer_text.setFg(footer_color)
+        elif hit_part_id is not None:
+            hit_spec = HIT_PART_SPECS[hit_part_id]
+            self.footer_text.setText(
+                f"検出部位: 【{hit_spec.name_jp}】  威力+{hit_spec.crash_bonus:.0f}  倍率x{hit_spec.score_multiplier:.2f}"
+            )
+            self.footer_text.setFg((1.0, 0.65, 0.35, 1.0))

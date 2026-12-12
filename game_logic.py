@@ -736,6 +736,46 @@ def step_elytra_physics(
         state.game_over_reason = "地表激突 (TERRAIN IMPACT)"
 
 
+def compute_strike_power(
+    target: PlaneTarget,
+    bomb_load: BombLoadSpec,
+    impact_speed: float,
+    hit_precision: float,
+    part: HitPartSpec,
+) -> float:
+    """Shared strike power calculation used by both live HUD analysis and strike resolution."""
+    speed_bonus = max(0.0, (impact_speed - 55.0) * 0.35)
+    precision_bonus = max(0.5, min(1.30, hit_precision)) * 8.0
+    return (
+        bomb_load.destructive_power
+        + part.crash_bonus
+        + speed_bonus
+        + precision_bonus
+        + target.terrain.crash_bonus
+        + (target.altitude_m - 200.0) * 0.04
+    )
+
+
+def estimate_live_strike_prediction(
+    target: PlaneTarget,
+    bomb_load: BombLoadSpec,
+    bird_speed: float,
+    aimed_part: HitPartSpec | None,
+) -> tuple[OutcomeType, float, float]:
+    """Predict Crash vs Emergency Landing during live flight analysis."""
+    part = aimed_part or HIT_PART_SPECS["FUSELAGE"]
+    closing_speed = bird_speed + target.size.speed * 0.65
+    power = compute_strike_power(
+        target=target,
+        bomb_load=bomb_load,
+        impact_speed=closing_speed,
+        hit_precision=1.0,
+        part=part,
+    )
+    outcome: OutcomeType = "CRASH" if power >= target.size.crash_threshold else "EMERGENCY_LANDING"
+    return outcome, power, target.size.crash_threshold
+
+
 def evaluate_strike(
     target: PlaneTarget,
     bird: BirdSpec,
@@ -747,15 +787,12 @@ def evaluate_strike(
 ) -> StrikeResult:
     """Resolve Crash vs Emergency Landing and compute points from part hit + spec factors."""
     part = hit_part or HIT_PART_SPECS["FUSELAGE"]
-    speed_bonus = max(0.0, (impact_speed - 55.0) * 0.35)
-    precision_bonus = max(0.5, min(1.30, hit_precision)) * 8.0
-    strike_power = (
-        bomb_load.destructive_power
-        + part.crash_bonus
-        + speed_bonus
-        + precision_bonus
-        + target.terrain.crash_bonus
-        + (target.altitude_m - 200.0) * 0.04
+    strike_power = compute_strike_power(
+        target=target,
+        bomb_load=bomb_load,
+        impact_speed=impact_speed,
+        hit_precision=hit_precision,
+        part=part,
     )
 
     if strike_power >= target.size.crash_threshold:
