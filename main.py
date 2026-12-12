@@ -83,6 +83,7 @@ class BirdStrikerApp(ShowBase):
         self.bomb_idx = 1
         self.battery_idx = 1
         self.invert_y = False
+        self.hangar_step = 0  # 0: Game Intro, 1: Bird, 2: Bombs, 3: Battery Cap, 4: Confirm & Launch
 
         # Runtime state
         self.mode = "HANGAR"  # HANGAR | GOGGLE_TRANSITION | FLIGHT | IMPACT_SEQUENCE | STRIKE_RESULT | GAME_OVER
@@ -201,136 +202,180 @@ class BirdStrikerApp(ShowBase):
             self._skip_current_target(manual_skip=True)
 
     # ------------------------------------------------------------------
-    # Hangar / Setup UI (Mouse-only)
+    # Hangar / Step-by-Step Setup Wizard UI (Mouse-only)
     # ------------------------------------------------------------------
     def _build_hangar_ui(self):
-        # Left-side panel backdrop so the 3D Control Room shines clearly on the right
+        # Step bar + focused left-side panel so the 3D Control Room stays wide open on the right
         DirectFrame(
-            frameColor=(0.04, 0.07, 0.12, 0.72),
-            frameSize=(-1.40, -0.36, -0.92, 0.72),
+            frameColor=(0.04, 0.07, 0.12, 0.80),
+            frameSize=(-1.38, -0.18, -0.90, 0.70),
             parent=self.hangar_ui,
         )
 
         OnscreenText(
             text="バードストライカー  //  VRゴーグル操縦システム",
-            pos=(0, 0.83),
-            scale=0.062,
+            pos=(0, 0.84),
+            scale=0.058,
             fg=(0.45, 0.92, 1.0, 1.0),
             align=TextNode.ACenter,
             font=self.font,
             parent=self.hangar_ui,
         )
-        OnscreenText(
-            text="マウスのみで操作する特攻型機械鳥シミュレーション",
-            pos=(0, 0.75),
-            scale=0.035,
-            fg=(0.76, 0.84, 0.92, 0.92),
+        self.step_banner = OnscreenText(
+            text="",
+            pos=(-0.78, 0.62),
+            scale=0.031,
+            fg=(0.68, 0.88, 0.98, 0.95),
             align=TextNode.ACenter,
             font=self.font,
             parent=self.hangar_ui,
+            mayChange=True,
         )
-
-        # Section 1: Mechanical Bird Selection
-        OnscreenText(
-            text="1. 機械の鳥を選択",
-            pos=(-1.32, 0.63),
-            scale=0.042,
-            fg=(1.0, 0.88, 0.42, 1.0),
-            align=TextNode.ALeft,
-            font=self.font,
-            parent=self.hangar_ui,
-        )
-        self.bird_buttons: list[DirectButton] = []
-        for idx, b in enumerate(BIRD_SPECS):
-            btn = DirectButton(
-                text=f"{b.name_jp}\n速度:{b.base_speed:.0f} 耐久:{b.max_durability:.0f} 燃費:{b.energy_efficiency:.2f}x",
-                text_scale=0.033,
-                text_font=self.font,
-                text_fg=(0.95, 0.98, 1.0, 1.0),
-                text_pos=(0, 0.008),
-                relief=DGG.FLAT,
-                frameSize=(-0.44, 0.44, -0.072, 0.072),
-                pos=(-0.88, 0, 0.48 - idx * 0.168),
-                command=self._select_bird,
-                extraArgs=[idx],
-                parent=self.hangar_ui,
-            )
-            self.bird_buttons.append(btn)
-
-        # Section 2: Bomb Load Selection
-        OnscreenText(
-            text="2. 爆弾の量を選択 (電力消費量が変化)",
-            pos=(-1.32, 0.01),
-            scale=0.042,
-            fg=(1.0, 0.88, 0.42, 1.0),
-            align=TextNode.ALeft,
-            font=self.font,
-            parent=self.hangar_ui,
-        )
-        self.bomb_buttons: list[DirectButton] = []
-        for idx, bm in enumerate(BOMB_LOAD_SPECS):
-            col = idx % 2
-            row = idx // 2
-            btn = DirectButton(
-                text=f"{bm.name_jp}\n消費:{bm.energy_multiplier:.2f}x / 威力:{bm.destructive_power:.0f}",
-                text_scale=0.031,
-                text_font=self.font,
-                text_fg=(0.95, 0.98, 1.0, 1.0),
-                text_pos=(0, 0.008),
-                relief=DGG.FLAT,
-                frameSize=(-0.215, 0.215, -0.062, 0.062),
-                pos=(-1.10 + col * 0.445, 0, -0.12 - row * 0.145),
-                command=self._select_bomb,
-                extraArgs=[idx],
-                parent=self.hangar_ui,
-            )
-            self.bomb_buttons.append(btn)
-
-        # Section 3: Battery Limit Selection
-        OnscreenText(
-            text="3. バッテリー上限を決定 (切れたら強制ゲームオーバー)",
-            pos=(-1.32, -0.39),
-            scale=0.040,
-            fg=(1.0, 0.88, 0.42, 1.0),
-            align=TextNode.ALeft,
-            font=self.font,
-            parent=self.hangar_ui,
-        )
-        self.battery_buttons: list[DirectButton] = []
-        for idx, bat in enumerate(BATTERY_CAP_SPECS):
-            btn = DirectButton(
-                text=bat.name_jp,
-                text_scale=0.031,
-                text_font=self.font,
-                text_fg=(0.95, 0.98, 1.0, 1.0),
-                text_pos=(0, -0.009),
-                relief=DGG.FLAT,
-                frameSize=(-0.44, 0.44, -0.042, 0.042),
-                pos=(-0.88, 0, -0.50 - idx * 0.10),
-                command=self._select_battery,
-                extraArgs=[idx],
-                parent=self.hangar_ui,
-            )
-            self.battery_buttons.append(btn)
-
-        # Right column: Live Spec Summary + Launch button
-        DirectFrame(
-            frameColor=(0.04, 0.07, 0.12, 0.80),
-            frameSize=(-0.02, 1.24, -0.50, 0.12),
-            pos=(0.04, 0, -0.06),
-            parent=self.hangar_ui,
-        )
-        self.summary_text = OnscreenText(
+        self.step_title = OnscreenText(
             text="",
-            pos=(0.07, 0.00),
-            scale=0.033,
-            fg=(0.88, 0.96, 1.0, 1.0),
+            pos=(-1.32, 0.51),
+            scale=0.044,
+            fg=(1.0, 0.88, 0.42, 1.0),
             align=TextNode.ALeft,
             font=self.font,
             parent=self.hangar_ui,
             mayChange=True,
         )
 
+        # Step containers
+        self.step_frames = [self.hangar_ui.attach_new_node(f"hangar_step_{i}") for i in range(5)]
+
+        # --- Step 0: Simple Game Explanation ---
+        intro_text = (
+            "【ゲームの目的】\n"
+            "VRゴーグルで機械の鳥と視点を共有し、\n"
+            "正面から来る旅客機に突撃して撃墜せよ！\n"
+            "\n"
+            "【基本ルール】\n"
+            "1. 操作はマウスのみ（移動で滑空 / 左クリック長押しでブースト）\n"
+            "2. 爆弾の量が多いほど破壊力UP、ただし電力消費も増加\n"
+            "3. バッテリーが切れると即・強制ゲームオーバー\n"
+            "4. 急所（フロントガラス・エンジン・尾翼）を狙うと「墜落」し高評価！\n"
+            "   威力不足で「不時着」になると評価が大きく下がります\n"
+            "5. 右クリック（または通過）で次の飛行機へスルー可能\n"
+            "   ※ただし後方乱気流で鳥が破損する危険あり"
+        )
+        OnscreenText(
+            text=intro_text,
+            pos=(-1.31, 0.36),
+            scale=0.032,
+            fg=(0.90, 0.96, 1.0, 1.0),
+            align=TextNode.ALeft,
+            font=self.font,
+            parent=self.step_frames[0],
+        )
+        self.intro_hs_text = OnscreenText(
+            text="",
+            pos=(-0.78, -0.45),
+            scale=0.038,
+            fg=(1.0, 0.90, 0.30, 1.0),
+            align=TextNode.ACenter,
+            font=self.font,
+            parent=self.step_frames[0],
+            mayChange=True,
+        )
+
+        # --- Step 1: Mechanical Bird Selection ---
+        OnscreenText(
+            text="搭乗（リンク）する機械の鳥を1機選んでください。",
+            pos=(-1.31, 0.40),
+            scale=0.031,
+            fg=(0.78, 0.88, 0.96, 0.95),
+            align=TextNode.ALeft,
+            font=self.font,
+            parent=self.step_frames[1],
+        )
+        self.bird_buttons: list[DirectButton] = []
+        for idx, b in enumerate(BIRD_SPECS):
+            btn = DirectButton(
+                text=(
+                    f"{b.name_jp}\n"
+                    f"{b.description}\n"
+                    f"速度:{b.base_speed:.0f}  耐久:{b.max_durability:.0f}  燃費:{b.energy_efficiency:.2f}x"
+                ),
+                text_scale=0.030,
+                text_font=self.font,
+                text_fg=(0.95, 0.98, 1.0, 1.0),
+                text_pos=(0, 0.035),
+                relief=DGG.FLAT,
+                frameSize=(-0.54, 0.54, -0.105, 0.105),
+                pos=(-0.78, 0, 0.21 - idx * 0.24),
+                command=self._select_bird,
+                extraArgs=[idx],
+                parent=self.step_frames[1],
+            )
+            self.bird_buttons.append(btn)
+
+        # --- Step 2: Bomb Load Selection ---
+        OnscreenText(
+            text="搭載する爆弾の量を選んでください（消費電力と破壊力が変化）。",
+            pos=(-1.31, 0.40),
+            scale=0.031,
+            fg=(0.78, 0.88, 0.96, 0.95),
+            align=TextNode.ALeft,
+            font=self.font,
+            parent=self.step_frames[2],
+        )
+        self.bomb_buttons: list[DirectButton] = []
+        for idx, bm in enumerate(BOMB_LOAD_SPECS):
+            btn = DirectButton(
+                text=f"{bm.name_jp}   |   電力消費: {bm.energy_multiplier:.2f}x   |   破壊力: {bm.destructive_power:.0f}",
+                text_scale=0.031,
+                text_font=self.font,
+                text_fg=(0.95, 0.98, 1.0, 1.0),
+                text_pos=(0, -0.008),
+                relief=DGG.FLAT,
+                frameSize=(-0.54, 0.54, -0.068, 0.068),
+                pos=(-0.78, 0, 0.24 - idx * 0.165),
+                command=self._select_bomb,
+                extraArgs=[idx],
+                parent=self.step_frames[2],
+            )
+            self.bomb_buttons.append(btn)
+
+        # --- Step 3: Battery Limit Selection ---
+        OnscreenText(
+            text="バッテリー上限を決めてください（0になると強制ゲームオーバー）。",
+            pos=(-1.31, 0.40),
+            scale=0.031,
+            fg=(0.78, 0.88, 0.96, 0.95),
+            align=TextNode.ALeft,
+            font=self.font,
+            parent=self.step_frames[3],
+        )
+        self.battery_buttons: list[DirectButton] = []
+        for idx, bat in enumerate(BATTERY_CAP_SPECS):
+            btn = DirectButton(
+                text=bat.name_jp,
+                text_scale=0.033,
+                text_font=self.font,
+                text_fg=(0.95, 0.98, 1.0, 1.0),
+                text_pos=(0, -0.009),
+                relief=DGG.FLAT,
+                frameSize=(-0.54, 0.54, -0.080, 0.080),
+                pos=(-0.78, 0, 0.20 - idx * 0.20),
+                command=self._select_battery,
+                extraArgs=[idx],
+                parent=self.step_frames[3],
+            )
+            self.battery_buttons.append(btn)
+
+        # --- Step 4: Final Confirmation & Launch ---
+        self.summary_text = OnscreenText(
+            text="",
+            pos=(-1.31, 0.36),
+            scale=0.033,
+            fg=(0.88, 0.96, 1.0, 1.0),
+            align=TextNode.ALeft,
+            font=self.font,
+            parent=self.step_frames[4],
+            mayChange=True,
+        )
         self.invert_btn = DirectButton(
             text="マウス上下反転: OFF",
             text_scale=0.033,
@@ -339,25 +384,51 @@ class BirdStrikerApp(ShowBase):
             text_pos=(0, -0.009),
             relief=DGG.FLAT,
             frameColor=(0.18, 0.24, 0.34, 0.95),
-            frameSize=(-0.30, 0.30, -0.045, 0.045),
-            pos=(0.36, 0, -0.64),
+            frameSize=(-0.38, 0.38, -0.048, 0.048),
+            pos=(-0.78, 0, -0.44),
             command=self._toggle_invert_y,
+            parent=self.step_frames[4],
+        )
+
+        # Navigation buttons at bottom of wizard panel
+        self.back_btn = DirectButton(
+            text="◀ 戻る",
+            text_scale=0.036,
+            text_font=self.font,
+            text_fg=(0.95, 0.98, 1.0, 1.0),
+            text_pos=(0, -0.010),
+            relief=DGG.FLAT,
+            frameColor=(0.20, 0.25, 0.34, 0.95),
+            frameSize=(-0.22, 0.22, -0.062, 0.062),
+            pos=(-1.12, 0, -0.76),
+            command=self._prev_hangar_step,
+            parent=self.hangar_ui,
+        )
+        self.next_btn = DirectButton(
+            text="次へ ▶",
+            text_scale=0.040,
+            text_font=self.font,
+            text_fg=(0.04, 0.08, 0.10, 1.0),
+            text_pos=(0, -0.011),
+            relief=DGG.FLAT,
+            frameColor=(0.25, 0.92, 0.62, 0.98),
+            frameSize=(-0.32, 0.32, -0.068, 0.068),
+            pos=(-0.54, 0, -0.76),
+            command=self._next_hangar_step,
             parent=self.hangar_ui,
         )
 
-        DirectButton(
-            text="VRゴーグル装着 ・ 出撃 (LAUNCH)",
-            text_scale=0.045,
-            text_font=self.font,
-            text_fg=(0.04, 0.08, 0.10, 1.0),
-            text_pos=(0, -0.012),
-            relief=DGG.FLAT,
-            frameColor=(0.25, 0.92, 0.62, 0.98),
-            frameSize=(-0.56, 0.56, -0.078, 0.078),
-            pos=(0.64, 0, -0.80),
-            command=self.start_mission,
-            parent=self.hangar_ui,
-        )
+    def _prev_hangar_step(self):
+        if self.hangar_step > 0:
+            self.hangar_step -= 1
+            self._refresh_hangar_ui()
+
+    def _next_hangar_step(self):
+        if self.hangar_step < 4:
+            self.hangar_step += 1
+            self._refresh_hangar_ui()
+        else:
+            self.start_mission()
 
     def _select_bird(self, idx: int):
         self.bird_idx = idx
@@ -376,6 +447,43 @@ class BirdStrikerApp(ShowBase):
         self.invert_btn["text"] = f"マウス上下反転: {'ON' if self.invert_y else 'OFF'}"
 
     def _refresh_hangar_ui(self):
+        step_titles = [
+            "0. ゲーム説明 (BRIEFING)",
+            "1. 機械の鳥を選択 (BIRD)",
+            "2. 爆弾の量を選択 (BOMB LOAD)",
+            "3. バッテリー上限を決定 (BATTERY)",
+            "4. 最終確認・出撃 (LAUNCH)",
+        ]
+        labels = ["説明", "①機体", "②爆弾", "③電力", "④出撃"]
+        banner = "  ->  ".join(
+            f"[{lbl}]" if i == self.hangar_step else lbl for i, lbl in enumerate(labels)
+        )
+        self.step_banner.setText(banner)
+        self.step_title.setText(step_titles[self.hangar_step])
+
+        for i, frame in enumerate(self.step_frames):
+            if i == self.hangar_step:
+                frame.show()
+            else:
+                frame.hide()
+
+        if self.hangar_step == 0:
+            self.back_btn.hide()
+            self.next_btn["text"] = "機体準備を始める (次へ ▶)"
+            self.next_btn["frameSize"] = (-0.52, 0.52, -0.068, 0.068)
+            self.next_btn.set_pos(-0.78, 0, -0.76)
+            self.next_btn["frameColor"] = (0.28, 0.86, 1.0, 0.98)
+        else:
+            self.back_btn.show()
+            self.next_btn["frameSize"] = (-0.32, 0.32, -0.068, 0.068)
+            self.next_btn.set_pos(-0.54, 0, -0.76)
+            if self.hangar_step == 4:
+                self.next_btn["text"] = "VRゴーグル装着・出撃"
+                self.next_btn["frameColor"] = (0.25, 0.92, 0.62, 0.98)
+            else:
+                self.next_btn["text"] = "次へ ▶"
+                self.next_btn["frameColor"] = (0.28, 0.86, 1.0, 0.98)
+
         for i, btn in enumerate(self.bird_buttons):
             btn["frameColor"] = (
                 (0.18, 0.56, 0.85, 0.96) if i == self.bird_idx else (0.14, 0.18, 0.26, 0.90)
@@ -389,6 +497,8 @@ class BirdStrikerApp(ShowBase):
                 (0.20, 0.68, 0.48, 0.96) if i == self.battery_idx else (0.14, 0.18, 0.26, 0.90)
             )
 
+        self.intro_hs_text.setText(f"現在の歴代ハイスコア: {self.high_score:,} pt")
+
         b = self.selected_bird
         bm = self.selected_bomb
         bat = self.selected_battery
@@ -397,16 +507,16 @@ class BirdStrikerApp(ShowBase):
         est_glide_sec = bat.capacity / drain_glide
 
         self.summary_text.setText(
-            f"【出撃構成プレビュー】   歴代ハイスコア: {self.high_score:,} pt\n"
-            f"機体: {b.name_jp}  ({b.description})\n"
-            f"爆弾搭載: {bm.name_jp}  (破壊力: {bm.destructive_power:.0f})\n"
-            f"バッテリー上限: {bat.capacity:.0f} Wh  (スコア倍率: x{bat.score_bonus:.2f})\n"
-            f"通常消費: -{drain_glide:.1f} Wh/s  |  ブースト時: -{drain_boost:.1f} Wh/s\n"
-            f"推定最大滑空時間: 約 {est_glide_sec:.1f} 秒\n"
+            f"【最終出撃構成】\n"
+            f"・機械の鳥: {b.name_jp}\n"
+            f"・爆弾搭載: {bm.name_jp} (破壊力: {bm.destructive_power:.0f})\n"
+            f"・バッテリー上限: {bat.capacity:.0f} Wh (倍率 x{bat.score_bonus:.2f})\n"
             f"\n"
-            f"【操作方法 (マウスのみ)】\n"
-            f"・マウス移動: 操舵  |  左クリック長押し: ブースト  |  右クリック: スルー\n"
-            f"・正面から来る旅客機の急所(フロントガラス/尾翼/エンジン)を狙え！"
+            f"【予測パフォーマンス】\n"
+            f"・通常滑空消費: -{drain_glide:.1f} Wh/s\n"
+            f"・ブースト時消費: -{drain_boost:.1f} Wh/s\n"
+            f"・推定最大滑空時間: 約 {est_glide_sec:.1f} 秒\n"
+            f"・歴代ハイスコア: {self.high_score:,} pt"
         )
 
         # Rebuild 3D Control Room & Mechanical Bird on launch rail
@@ -417,6 +527,7 @@ class BirdStrikerApp(ShowBase):
 
     def enter_hangar(self):
         self.mode = "HANGAR"
+        self.hangar_step = 0
         self.is_boosting = False
         self.hud.reset_goggle_scale()
         self.hud.set_visible(False)

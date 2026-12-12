@@ -208,11 +208,20 @@ def test_panda3d_offscreen_smoke(tmp_path):
     app = BirdStrikerApp(window_type="offscreen", highscore_path=str(hs_file))
     try:
         assert app.mode == "HANGAR"
+        assert app.hangar_step == 0
         assert app.high_score == 0
+        app._next_hangar_step()  # -> Step 1 (Bird)
+        assert app.hangar_step == 1
         app._select_bird(1)
+        app._next_hangar_step()  # -> Step 2 (Bomb)
+        assert app.hangar_step == 2
         app._select_bomb(2)
+        app._next_hangar_step()  # -> Step 3 (Battery)
+        assert app.hangar_step == 3
         app._select_battery(0)
-        app.start_mission()
+        app._next_hangar_step()  # -> Step 4 (Confirm)
+        assert app.hangar_step == 4
+        app._next_hangar_step()  # -> Launch!
         assert app.mode == "GOGGLE_TRANSITION"
         assert app.target is not None
 
