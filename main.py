@@ -16,12 +16,18 @@ from panda3d.core import (
     DirectionalLight,
     LineSegs,
     NodePath,
+    PointLight,
     TextNode,
     TransparencyAttrib,
     Vec3,
     Vec4,
     WindowProperties,
 )
+
+try:
+    import simplepbr
+except ImportError:  # pragma: no cover - optional PBR fallback
+    simplepbr = None
 
 from game_logic import (
     BATTERY_CAP_SPECS,
@@ -137,7 +143,7 @@ class BirdStrikerApp(ShowBase):
         self.rain_np: NodePath | None = None
         self.current_fog = None
 
-        self._setup_lighting()
+        self._setup_lighting(window_type=window_type)
         self.hud = GoggleHUD(self, self.font)
 
         # UI containers
@@ -187,22 +193,43 @@ class BirdStrikerApp(ShowBase):
     def selected_battery(self) -> BatteryCapSpec:
         return BATTERY_CAP_SPECS[self.battery_idx]
 
-    def _setup_lighting(self):
+    def _setup_lighting(self, window_type: str | None = None):
+        if simplepbr is not None:
+            simplepbr.init(
+                use_normal_maps=True,
+                use_emission_maps=True,
+                use_occlusion_maps=True,
+                enable_fog=True,
+                max_lights=8,
+                msaa_samples=0 if window_type == "offscreen" else 4,
+                exposure=0.72,
+            )
+
         amb = AmbientLight("ambient")
-        amb.setColor(Vec4(0.38, 0.42, 0.48, 1.0))
+        amb.setColor(Vec4(0.14, 0.18, 0.25, 1.0))
         self.render.setLight(self.render.attachNewNode(amb))
 
+        # Overhead cool-warm key light catching brushed armor & feather bevels
         sun = DirectionalLight("sun")
-        sun.setColor(Vec4(1.05, 1.00, 0.92, 1.0))
+        sun.setColor(Vec4(2.1, 2.05, 1.98, 1.0))
         sun_np = self.render.attachNewNode(sun)
-        sun_np.setHpr(38, -54, 0)
+        sun_np.setHpr(34, -46, 0)
         self.render.setLight(sun_np)
 
-        fill = DirectionalLight("fill_light")
-        fill.setColor(Vec4(0.24, 0.34, 0.48, 1.0))
-        fill_np = self.render.attachNewNode(fill)
-        fill_np.setHpr(-140, -25, 0)
-        self.render.setLight(fill_np)
+        # Crisp blue-white rim backlight silhouetting wing edges & metallic crown
+        rim = DirectionalLight("rim_light")
+        rim.setColor(Vec4(1.3, 1.75, 2.6, 1.0))
+        rim_np = self.render.attachNewNode(rim)
+        rim_np.setHpr(-142, -18, 0)
+        self.render.setLight(rim_np)
+
+        # Cyan pedestal glow PointLight inside the Hangar reflecting off metallic bird belly & pistons
+        ped_pl = PointLight("pedestal_cyan_glow")
+        ped_pl.setColor(Vec4(0.55, 1.9, 3.0, 1.0))
+        ped_pl.setAttenuation(Vec3(1.0, 0.18, 0.08))
+        ped_np = self.render.attachNewNode(ped_pl)
+        ped_np.setPos(0.8, 5.1, 1.55)
+        self.render.setLight(ped_np)
 
     def _bind_mouse_events(self):
         self.accept("mouse1", self._on_left_down)
@@ -1147,7 +1174,7 @@ class BirdStrikerApp(ShowBase):
             self.explosion_fx.destroy()
             self.explosion_fx = None
         self.render.clearFog()
-        self.set_background_color(0.28, 0.52, 0.82, 1.0)
+        self.set_background_color(0.04, 0.11, 0.24, 1.0)
         # Heroic 3rd-person camera framing the Control Room, glowing turntable & perched mechanical bird
         self.cam.set_pos(-0.15, -0.6, 2.58)
         self.cam.look_at(0.65, 6.8, 1.92)
@@ -2027,9 +2054,9 @@ class BirdStrikerApp(ShowBase):
         if self.mode == "HANGAR":
             if self.room_bird_np is not None:
                 if self.hangar_step == 0:
-                    self.room_bird_np.set_h(132)
+                    self.room_bird_np.set_h(102)
                 else:
-                    self.room_bird_np.set_h(132 + math.sin(task.time * 0.8) * 30.0)
+                    self.room_bird_np.set_h(102 + math.sin(task.time * 0.75) * 18.0)
             return task.cont
 
         if self.mode == "GOGGLE_TRANSITION":

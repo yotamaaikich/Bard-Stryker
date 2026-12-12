@@ -35,26 +35,30 @@ from game_logic import BIRD_SPECS, BirdSpec, PlaneSizeSpec, TerrainId, WeatherSp
 _ASSETS_MODELS_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "assets", "models")
 )
+_GLB_CACHE: dict[str, NodePath] = {}
 
 
 def _load_blender_glb(filename: str, as_actor: bool = False) -> NodePath | Actor | None:
-    """Load a Blender-exported .glb model via panda3d-gltf if available."""
+    """Load a Blender-exported PBR .glb model via panda3d-gltf (cached for instant swaps)."""
     if gltf is None:
         return None
     full_path = os.path.join(_ASSETS_MODELS_DIR, filename)
     if not os.path.isfile(full_path):
         return None
-    settings = gltf.GltfSettings(legacy_materials=True, no_srgb=True)
+    if not as_actor and filename in _GLB_CACHE:
+        clone = NodePath(f"glb_{filename}")
+        _GLB_CACHE[filename].copy_to(clone)
+        return clone
+    settings = gltf.GltfSettings(legacy_materials=False)
     model_root = gltf.load_model(full_path, gltf_settings=settings)
     np = NodePath(model_root)
     np.set_two_sided(False)
-    # Prevent Panda3D default white Material ambient from washing out dark PBR colors
-    for mat in np.findAllMaterials():
-        diff = mat.getDiffuse()
-        mat.setAmbient((diff.x * 0.55, diff.y * 0.55, diff.z * 0.55, 1.0))
     if as_actor:
         return Actor(np)
-    return np
+    _GLB_CACHE[filename] = np
+    clone = NodePath(f"glb_{filename}")
+    np.copy_to(clone)
+    return clone
 
 
 # ----------------------------------------------------------------------
@@ -1162,7 +1166,7 @@ def build_control_room(bird: BirdSpec, bomb_count: int) -> tuple[NodePath, NodeP
         room_bird_np = build_mechanical_bird(bird, bomb_count, perched=True)
         room_bird_np.reparent_to(room)
         room_bird_np.set_pos(0.8, 6.2, 1.21)
-        room_bird_np.set_h(132)
+        room_bird_np.set_h(102)
         room_bird_np.set_scale(1.12)
 
         # Populate left illuminated Drone Display Bays with the 3 mechanical birds (matching reference Hangar)
@@ -1794,6 +1798,8 @@ class ExplosionEffect:
         additive: bool,
     ):
         np = self._make_billboard_card(tex_key, additive=additive)
+        np.set_light_off(1)
+        np.set_shader_off(1)
         np.set_pos(*pos)
         np.set_scale(start_scale)
         np.set_color_scale(*color)
