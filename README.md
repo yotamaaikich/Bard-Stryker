@@ -5,12 +5,25 @@ Panda3D 製のマウス専用 VRゴーグル鳥視点フライトゲームです
 
 ## 起動方法
 
+> **注意**: 実行前に必ず **`main.py` があるフォルダ** へ移動してください（`C:\windows\system32` などの別フォルダのまま実行するとエラーになります）。
+> また、Panda3D は Python 3.12 などの対応バージョンを使用してください（Python 3.15 では動作しない場合があります）。
+
+### 1. GitHub から ZIP をダウンロード・解凍した場合（Windows）
+
+1. 解凍したフォルダ（`main.py` と `requirements.txt` がある階層）をエクスプローラーで開きます。
+2. フォルダ内の何もない場所を右クリック → **「ターミナルで開く」** を選びます（または `cd` でそのフォルダへ移動します）。
+3. Python 3.12 を指定して依存パッケージのインストールと起動を行います：
+
 ```powershell
-pip install -r requirements.txt
-python main.py
+py -3.12 -m pip install -r requirements.txt
+py -3.12 main.py
 ```
 
-（または仮想環境 `.venv\Scripts\python.exe main.py`）
+### 2. 仮想環境 (`.venv`) を作成済みの場合
+
+```powershell
+.venv\Scripts\python.exe main.py
+```
 
 ## 主な仕様・操作方法（マウスのみ）
 
