@@ -281,24 +281,24 @@ WEATHER_SPECS: dict[WeatherId, WeatherSpec] = {
         name_jp="快晴",
         score_multiplier=1.0,
         wind_turbulence=0.2,
-        fog_density=0.00055,
-        sky_color=(0.35, 0.62, 0.90, 1.0),
+        fog_density=0.00032,
+        sky_color=(0.24, 0.48, 0.80, 1.0),
     ),
     "RAIN_FOG": WeatherSpec(
         id="RAIN_FOG",
         name_jp="雨天・濃霧",
         score_multiplier=1.25,
         wind_turbulence=0.65,
-        fog_density=0.0022,
-        sky_color=(0.30, 0.38, 0.46, 1.0),
+        fog_density=0.00105,
+        sky_color=(0.22, 0.30, 0.38, 1.0),
     ),
     "STORM": WeatherSpec(
         id="STORM",
         name_jp="暴風・雷雨",
         score_multiplier=1.55,
         wind_turbulence=1.25,
-        fog_density=0.0028,
-        sky_color=(0.14, 0.17, 0.24, 1.0),
+        fog_density=0.00135,
+        sky_color=(0.10, 0.13, 0.20, 1.0),
     ),
 }
 
@@ -512,8 +512,8 @@ def generate_plane_target(
     altitude_m = r.uniform(145.0, 350.0)
     passengers = r.randint(size.min_passengers, size.max_passengers)
 
-    distance_ahead = r.uniform(360.0, 460.0)
-    lateral_offset = r.uniform(-55.0, 55.0)
+    distance_ahead = r.uniform(820.0, 1020.0)
+    lateral_offset = r.uniform(-65.0, 65.0)
     rad = math.radians(heading_deg)
     fwd_x = -math.sin(rad)
     fwd_y = math.cos(rad)

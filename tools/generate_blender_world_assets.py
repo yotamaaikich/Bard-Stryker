@@ -352,15 +352,16 @@ def export_airliner(quad_engine: bool, out_path: str):
 def export_hangar(out_path: str):
     """Build detailed sci-fi Start Room / Hangar Bay (turntable, circular tunnel, console, VR goggles)."""
     clear_scene()
-    floor_m = make_mat("floor_m", (0.07, 0.09, 0.13, 1.0), metallic=0.45, roughness=0.40)
-    wall_m = make_mat("wall_m", (0.10, 0.13, 0.18, 1.0), metallic=0.50, roughness=0.45)
-    trim_m = make_mat("trim_m", (0.19, 0.24, 0.31, 1.0), metallic=0.65, roughness=0.32)
-    desk_m = make_mat("desk_m", (0.09, 0.11, 0.15, 1.0), metallic=0.55, roughness=0.35)
-    navy_m = make_mat("navy_m", (0.08, 0.18, 0.38, 1.0), metallic=0.25, roughness=0.45)
-    screen_m = make_mat("screen_m", (0.04, 0.22, 0.36, 1.0), 0.1, 0.15, (0.08, 0.46, 0.72, 1.0), 1.6)
-    cyan_em = make_mat("cyan_em", (0.24, 0.92, 1.0, 1.0), 0.0, 0.15, (0.24, 0.92, 1.0, 1.0), 3.4)
-    amber_em = make_mat("amber_em", (0.98, 0.68, 0.22, 1.0), 0.0, 0.20, (0.98, 0.68, 0.22, 1.0), 2.8)
-    white_em = make_mat("white_em", (0.92, 0.97, 1.0, 1.0), 0.0, 0.15, (0.92, 0.97, 1.0, 1.0), 2.8)
+    # Linear PBR values calibrated for simplepbr gamma output -> deep moody dark steel hangar
+    floor_m = make_mat("floor_m", (0.015, 0.020, 0.030, 1.0), metallic=0.68, roughness=0.32)
+    wall_m = make_mat("wall_m", (0.020, 0.026, 0.038, 1.0), metallic=0.62, roughness=0.44)
+    trim_m = make_mat("trim_m", (0.042, 0.055, 0.075, 1.0), metallic=0.78, roughness=0.28)
+    desk_m = make_mat("desk_m", (0.018, 0.022, 0.032, 1.0), metallic=0.70, roughness=0.30)
+    navy_m = make_mat("navy_m", (0.020, 0.052, 0.140, 1.0), metallic=0.30, roughness=0.45)
+    screen_m = make_mat("screen_m", (0.01, 0.06, 0.12, 1.0), 0.1, 0.15, (0.04, 0.24, 0.42, 1.0), 1.4)
+    cyan_em = make_mat("cyan_em", (0.18, 0.88, 1.0, 1.0), 0.0, 0.15, (0.18, 0.88, 1.0, 1.0), 4.2)
+    amber_em = make_mat("amber_em", (0.98, 0.62, 0.16, 1.0), 0.0, 0.20, (0.98, 0.62, 0.16, 1.0), 3.2)
+    white_em = make_mat("white_em", (0.88, 0.95, 1.0, 1.0), 0.0, 0.15, (0.88, 0.95, 1.0, 1.0), 3.0)
 
     def add_box(name, loc, scale, mat, rot_deg=(0, 0, 0), bevel=0.0):
         bpy.ops.mesh.primitive_cube_add(size=1.0, location=loc)

@@ -1122,6 +1122,71 @@ def _make_ring_arch(name: str, radius: float, thickness: float, depth: float, co
     )
 
 
+_HANGAR_SKY_TEX: Texture | None = None
+
+
+def _get_hangar_sky_backdrop_texture() -> Texture:
+    """Generate a smooth atmospheric twilight sky & soft cumulus cloud texture outside the launch tunnel."""
+    global _HANGAR_SKY_TEX
+    if _HANGAR_SKY_TEX is not None:
+        return _HANGAR_SKY_TEX
+
+    w, h = 512, 256
+    img = PNMImage(w, h, 3)
+    # Soft cumulus puffs (cx, cy, rx, ry, brightness)
+    puffs = [
+        (0.24, 0.56, 0.14, 0.08, 0.75),
+        (0.32, 0.52, 0.11, 0.07, 0.88),
+        (0.42, 0.58, 0.16, 0.09, 0.80),
+        (0.54, 0.54, 0.14, 0.08, 0.96),
+        (0.62, 0.50, 0.12, 0.07, 0.92),
+        (0.74, 0.56, 0.16, 0.09, 0.78),
+        (0.48, 0.65, 0.28, 0.10, 0.65),
+        (0.68, 0.66, 0.24, 0.11, 0.60),
+    ]
+    for py in range(h):
+        v = 1.0 - (py / (h - 1))  # 0=bottom, 1=top
+        # Deep cobalt zenith -> atmospheric steel-blue mid -> crisp bright horizon mist
+        r_sky = 0.05 + 0.34 * ((1.0 - v) ** 1.8)
+        g_sky = 0.14 + 0.44 * ((1.0 - v) ** 1.5)
+        b_sky = 0.32 + 0.50 * ((1.0 - v) ** 1.2)
+        for px in range(w):
+            u = px / (w - 1)
+            # Subtle warm-white sunlit glow near center-right horizon
+            sd = math.hypot((u - 0.58) * 1.4, (v - 0.46) * 2.1)
+            sun_g = math.exp(-sd * sd * 6.5) * 0.48
+
+            cloud = 0.0
+            for cx, cy, rx, ry, br in puffs:
+                dx = (u - cx) / rx
+                dy = (v - cy) / ry
+                d2 = dx * dx + dy * dy
+                if d2 < 2.5:
+                    cloud = max(cloud, math.exp(-d2 * 1.65) * br)
+            # Gentle multi-frequency wisp modulation
+            wisp = 0.5 + 0.5 * math.sin(u * 19.0 + math.cos(v * 14.0)) * math.cos(v * 23.0)
+            c_mix = min(0.92, cloud * (0.78 + 0.28 * wisp))
+
+            # Cloud tint: cool blue shadow underneath, warm silver-white lit tops
+            c_r = 0.76 + 0.22 * v + sun_g * 0.45
+            c_g = 0.84 + 0.14 * v + sun_g * 0.35
+            c_b = 0.93 + 0.06 * v + sun_g * 0.18
+
+            rr = min(1.0, r_sky * (1.0 - c_mix) + c_r * c_mix + sun_g * 0.35)
+            gg = min(1.0, g_sky * (1.0 - c_mix) + c_g * c_mix + sun_g * 0.30)
+            bb = min(1.0, b_sky * (1.0 - c_mix) + c_b * c_mix + sun_g * 0.18)
+            img.set_xel(px, py, rr, gg, bb)
+
+    tex = Texture("hangar_sky_backdrop")
+    tex.load(img)
+    tex.set_minfilter(SamplerState.FT_linear)
+    tex.set_magfilter(SamplerState.FT_linear)
+    tex.set_wrap_u(Texture.WM_clamp)
+    tex.set_wrap_v(Texture.WM_clamp)
+    _HANGAR_SKY_TEX = tex
+    return tex
+
+
 def build_control_room(bird: BirdSpec, bomb_count: int) -> tuple[NodePath, NodePath, NodePath]:
     """Build the sci-fi Start Room / Hangar Bay (Blender .glb hangar + sky airliner + perched bird)."""
     room = NodePath("control_room")
@@ -1134,17 +1199,15 @@ def build_control_room(bird: BirdSpec, bomb_count: int) -> tuple[NodePath, NodeP
         head_np.set_pos(0.25, 3.15, 1.12)
         head_np.set_h(-10)
 
-        for cx, cy, cz in ((-4.5, 40, 5.0), (3.5, 44, 5.8), (11, 38, 4.2)):
-            puff = make_lathe(
-                "room_sky_cloud",
-                [(-3.4, 0.04, 0.0), (-2.2, 1.4, 0.0), (0.0, 2.2, 0.0), (2.2, 1.4, 0.0), (3.4, 0.04, 0.0)],
-                (0.95, 0.97, 1.0, 0.92),
-                segments=12,
-                scale_x=1.5,
-                scale_z=0.55,
-            )
-            puff.set_pos(cx, cy, cz)
-            puff.reparent_to(room)
+        # Soft painted atmospheric sky & sunlit cumulus cloud backdrop outside launch tunnel (no blocky cloud meshes!)
+        sky_tex = _get_hangar_sky_backdrop_texture()
+        cm_sky = CardMaker("hangar_sky_backdrop")
+        cm_sky.set_frame(-34.0, 34.0, -8.0, 26.0)
+        sky_card = room.attach_new_node(cm_sky.generate())
+        sky_card.set_pos(0.8, 46.0, 3.0)
+        sky_card.set_texture(sky_tex)
+        sky_card.set_light_off(1)
+        sky_card.set_shader_off(1)
 
         sky_plane = build_passenger_plane(
             PlaneSizeSpec(

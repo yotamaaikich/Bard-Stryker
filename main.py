@@ -1192,6 +1192,7 @@ class BirdStrikerApp(ShowBase):
         self.hud.reset_goggle_scale()
         self.hud.set_visible(True)
         self.camLens.setFov(78)
+        self.camLens.setFar(4000.0)
         self.mode = "FLIGHT"
         self._set_alert("出撃！", 1.2)
 
