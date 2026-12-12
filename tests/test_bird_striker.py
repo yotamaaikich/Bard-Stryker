@@ -270,11 +270,16 @@ def test_panda3d_offscreen_smoke(tmp_path):
             assert app.state.new_record is True
             assert hs_file.exists()
 
-            # Step sequential score calculation UI and continue -> resets battery & replays 3P->1P!
+            # Step sequential score calculation UI and return to Title screen!
             app._update_sequential_score_ui(1.0)
             app._on_result_action_click()  # fast-forward
             assert app.calc_t >= app.calc_duration
-            app._on_result_action_click()  # proceed with fresh bird & full battery
+            app._on_result_action_click()  # return to Title screen
+            assert app.mode == "HANGAR"
+            assert app.hangar_step == 0
+
+            # Relaunching from Title resets durability & battery to full and replays 3P->1P
+            app.start_mission(skip_transition=False)
             assert app.mode == "GOGGLE_TRANSITION"
             assert app.state.durability == app.selected_bird.max_durability
             assert app.state.battery == app.state.max_battery

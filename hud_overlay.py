@@ -7,6 +7,12 @@ import os
 from panda3d.core import (
     CardMaker,
     Filename,
+    Geom,
+    GeomNode,
+    GeomTriangles,
+    GeomVertexData,
+    GeomVertexFormat,
+    GeomVertexWriter,
     LineSegs,
     NodePath,
     Point2,
@@ -62,6 +68,80 @@ def load_jp_font(loader):
                     font.setPageSize(1024, 1024)
                 return font
     return None
+
+
+def make_segmented_stat_bar(
+    parent,
+    x: float,
+    z: float,
+    width: float,
+    label: str,
+    ratio: float,
+    font,
+    fill_rgba: tuple[float, float, float, float] = (0.28, 0.88, 1.0, 0.96),
+    segments: int = 5,
+) -> NodePath:
+    """Render a crisp 5-segment sci-fi pill stat gauge matching the Bird Select spec card."""
+    holder = parent.attach_new_node("seg_stat_bar")
+    OnscreenText(
+        text=label,
+        pos=(x, z - 0.008),
+        scale=0.028,
+        fg=(0.82, 0.94, 1.0, 0.96),
+        align=TextNode.ALeft,
+        font=font,
+        parent=holder,
+    )
+    bx0 = x + 0.19
+    bx1 = x + width
+    r = max(0.0, min(1.0, ratio))
+    lit = max(1, int(round(r * segments))) if r > 0.0 else 0
+    gap = 0.010
+    seg_w = ((bx1 - bx0) - gap * (segments - 1)) / segments
+    for i in range(segments):
+        sx0 = bx0 + i * (seg_w + gap)
+        sx1 = sx0 + seg_w
+        col = fill_rgba if i < lit else (0.06, 0.14, 0.24, 0.88)
+        border = (0.45, 0.94, 1.0, 0.90) if i < lit else (0.18, 0.38, 0.54, 0.45)
+        _make_2d_poly(
+            holder,
+            f"seg_{i}",
+            [
+                (sx0 + 0.004, z - 0.011),
+                (sx1 - 0.004, z - 0.011),
+                (sx1, z),
+                (sx1 - 0.004, z + 0.011),
+                (sx0 + 0.004, z + 0.011),
+                (sx0, z),
+            ],
+            col,
+            border,
+            thickness=1.0,
+        )
+    return holder
+
+
+def make_chamfered_button_bg(
+    parent,
+    left: float,
+    right: float,
+    bottom: float,
+    top: float,
+    chamfer: float = 0.026,
+    fill_rgba: tuple[float, float, float, float] = (0.06, 0.28, 0.44, 0.90),
+    border_rgba: tuple[float, float, float, float] = (0.38, 0.92, 1.0, 0.96),
+) -> NodePath:
+    """Create a sleek chamfered hexagonal/glass backing for DirectButtons."""
+    return make_chamfered_panel(
+        parent,
+        left=left,
+        right=right,
+        bottom=bottom,
+        top=top,
+        chamfer=chamfer,
+        fill_rgba=fill_rgba,
+        border_rgba=border_rgba,
+    )
 
 
 def make_stat_bar(
@@ -136,15 +216,121 @@ def make_ui_panel(
     return holder
 
 
+def _make_2d_poly(
+    parent,
+    name: str,
+    pts_xz: list[tuple[float, float]],
+    fill_rgba: tuple[float, float, float, float],
+    border_rgba: tuple[float, float, float, float] | None = None,
+    thickness: float = 1.6,
+) -> NodePath:
+    """Create a crisp translucent 2D convex polygon on the XZ plane (aspect2d) with optional glow border."""
+    holder = parent.attach_new_node(name)
+    vformat = GeomVertexFormat.get_v3c4()
+    vdata = GeomVertexData(name, vformat, Geom.UH_static)
+    vw = GeomVertexWriter(vdata, "vertex")
+    cw = GeomVertexWriter(vdata, "color")
+    for px, pz in pts_xz:
+        vw.add_data3(px, 0.0, pz)
+        cw.add_data4(*fill_rgba)
+    tris = GeomTriangles(Geom.UH_static)
+    for i in range(1, len(pts_xz) - 1):
+        tris.add_vertices(0, i, i + 1)
+    geom = Geom(vdata)
+    geom.add_primitive(tris)
+    gnode = GeomNode(f"{name}_fill")
+    gnode.add_geom(geom)
+    fnp = holder.attach_new_node(gnode)
+    fnp.set_transparency(TransparencyAttrib.M_alpha)
+
+    if border_rgba is not None:
+        ls = LineSegs(f"{name}_border")
+        ls.set_thickness(thickness)
+        ls.set_color(*border_rgba)
+        for idx, (px, pz) in enumerate(pts_xz):
+            if idx == 0:
+                ls.move_to(px, 0.0, pz)
+            else:
+                ls.draw_to(px, 0.0, pz)
+        ls.draw_to(pts_xz[0][0], 0.0, pts_xz[0][1])
+        bnp = holder.attach_new_node(ls.create())
+        bnp.set_transparency(TransparencyAttrib.M_alpha)
+    return holder
+
+
+def make_chamfered_panel(
+    parent,
+    left: float,
+    right: float,
+    bottom: float,
+    top: float,
+    chamfer: float = 0.026,
+    fill_rgba: tuple[float, float, float, float] = (0.02, 0.07, 0.14, 0.86),
+    border_rgba: tuple[float, float, float, float] = (0.28, 0.82, 1.0, 0.88),
+    header_height: float = 0.0,
+    header_fill: tuple[float, float, float, float] = (0.08, 0.28, 0.44, 0.90),
+    header_title: str = "",
+    font=None,
+    title_scale: float = 0.032,
+) -> NodePath:
+    """Create a chamfered sci-fi glass panel matching the reference Result screen aesthetic."""
+    ch = min(chamfer, (right - left) * 0.25, (top - bottom) * 0.35)
+    pts = [
+        (left + ch, bottom),
+        (right - ch, bottom),
+        (right, bottom + ch),
+        (right, top - ch),
+        (right - ch, top),
+        (left + ch, top),
+        (left, top - ch),
+        (left, bottom + ch),
+    ]
+    holder = _make_2d_poly(parent, "chamfer_panel", pts, fill_rgba, border_rgba, thickness=1.8)
+
+    if header_height > 0.0:
+        h_bot = top - header_height
+        h_pts = [
+            (left, h_bot),
+            (right, h_bot),
+            (right, top - ch),
+            (right - ch, top),
+            (left + ch, top),
+            (left, top - ch),
+        ]
+        _make_2d_poly(holder, "header_band", h_pts, header_fill, border_rgba=(0.30, 0.86, 1.0, 0.65), thickness=1.3)
+        cy = (h_bot + top) * 0.5
+        s_ls = LineSegs("slash_icon")
+        s_ls.set_thickness(2.6)
+        s_ls.set_color(0.32, 0.94, 1.0, 0.96)
+        for sx in (left + 0.025, left + 0.041):
+            s_ls.move_to(sx, 0.0, cy - 0.011)
+            s_ls.draw_to(sx + 0.012, 0.0, cy + 0.011)
+        holder.attach_new_node(s_ls.create()).set_transparency(TransparencyAttrib.M_alpha)
+
+        if header_title:
+            OnscreenText(
+                text=header_title,
+                pos=(left + 0.072, cy - title_scale * 0.35),
+                scale=title_scale,
+                fg=(0.94, 0.98, 1.0, 1.0),
+                shadow=(0, 0, 0, 0.85),
+                align=TextNode.ALeft,
+                font=font,
+                parent=holder,
+            )
+
+    return holder
+
+
 def make_arcade_outer_frame(parent, aspect: float = 1.6) -> NodePath:
-    """Create a subtle chamfered metallic-cyan arcade screen frame & grid."""
+    """Create a subtle chamfered metallic-cyan arcade screen frame, corner ticks & radar reticle."""
     frame = parent.attach_new_node("arcade_outer_frame")
-    w = max(1.28, aspect - 0.06)
-    h = 0.92
-    ch = 0.08
+    w = max(1.28, aspect - 0.05)
+    h = 0.93
+    ch = 0.07
     # Faint tactical grid
     g_ls = LineSegs("outer_grid")
-    g_ls.set_color(0.18, 0.56, 0.78, 0.14)
+    g_ls.set_color(0.18, 0.56, 0.78, 0.10)
     for gx in [i * 0.22 for i in range(-7, 8)]:
         g_ls.move_to(gx, 0, -h)
         g_ls.draw_to(gx, 0, h)
@@ -156,8 +342,8 @@ def make_arcade_outer_frame(parent, aspect: float = 1.6) -> NodePath:
 
     # Outer chamfered metallic cyan border
     b_ls = LineSegs("outer_chamfer")
-    b_ls.set_thickness(2.2)
-    b_ls.set_color(0.32, 0.78, 0.96, 0.78)
+    b_ls.set_thickness(2.0)
+    b_ls.set_color(0.32, 0.82, 0.98, 0.72)
     pts = [
         (-w + ch, h),
         (w - ch, h),
@@ -176,6 +362,21 @@ def make_arcade_outer_frame(parent, aspect: float = 1.6) -> NodePath:
             b_ls.draw_to(px, 0, pz)
     bnp = frame.attach_new_node(b_ls.create())
     bnp.set_transparency(TransparencyAttrib.M_alpha)
+
+    # Faint radar circles behind RESULT title & RANK zone
+    r_ls = LineSegs("reticle_accents")
+    r_ls.set_thickness(1.2)
+    r_ls.set_color(0.28, 0.82, 0.98, 0.22)
+    for cx, cz, rad in ((0.0, 0.77, 0.16), (0.0, 0.77, 0.11), (0.20, -0.34, 0.18), (0.20, -0.34, 0.12)):
+        for seg in range(33):
+            a = (seg / 32.0) * math.tau
+            px = cx + math.cos(a) * rad
+            pz = cz + math.sin(a) * rad
+            if seg == 0:
+                r_ls.move_to(px, 0, pz)
+            else:
+                r_ls.draw_to(px, 0, pz)
+    frame.attach_new_node(r_ls.create()).set_transparency(TransparencyAttrib.M_alpha)
     return frame
 
 
@@ -191,46 +392,35 @@ def make_cyan_bar_strip(
     tab_ratio: float = 0.44,
     with_segmented_gauge: bool = False,
 ) -> tuple[NodePath, OnscreenText, list[DirectFrame]]:
-    """Build an EXVS-style cyan-tabbed telemetry bar strip with right-aligned readout."""
+    """Build a chamfered cyan-slashed telemetry card strip with right-aligned readout."""
+    _ = tab_ratio
     strip = parent.attach_new_node("cyan_strip")
-    split_x = left + (right - left) * tab_ratio
     cy = (bottom + top) * 0.5
 
-    # Left bright cyan metallic tab
-    DirectFrame(
-        frameColor=(0.14, 0.58, 0.80, 0.92),
-        frameSize=(left, split_x, bottom, top),
-        parent=strip,
+    make_chamfered_panel(
+        strip,
+        left=left,
+        right=right,
+        bottom=bottom - (0.044 if with_segmented_gauge else 0.0),
+        top=top,
+        chamfer=0.020,
+        fill_rgba=(0.03, 0.08, 0.16, 0.88),
+        border_rgba=(0.28, 0.84, 1.0, 0.85),
     )
-    # Right dark navy value area
-    DirectFrame(
-        frameColor=(0.03, 0.08, 0.16, 0.92),
-        frameSize=(split_x, right, bottom, top),
-        parent=strip,
-    )
-    # Top & bottom glowing cyan edge lines
-    ls = LineSegs("strip_lines")
-    ls.set_thickness(1.8)
-    ls.set_color(0.38, 0.92, 1.0, 0.92)
-    ls.move_to(left, 0, top)
-    ls.draw_to(right, 0, top)
-    ls.move_to(left, 0, bottom)
-    ls.draw_to(right, 0, bottom)
-    ls.move_to(split_x, 0, bottom)
-    ls.draw_to(split_x, 0, top)
-    strip.attach_new_node(ls.create()).set_transparency(TransparencyAttrib.M_alpha)
 
-    # Small square cyan bullet + label
-    DirectFrame(
-        frameColor=(0.68, 0.96, 1.0, 0.95),
-        frameSize=(left + 0.022, left + 0.038, cy - 0.008, cy + 0.008),
-        parent=strip,
-    )
+    s_ls = LineSegs("strip_slashes")
+    s_ls.set_thickness(2.6)
+    s_ls.set_color(0.32, 0.94, 1.0, 0.96)
+    for sx in (left + 0.026, left + 0.042):
+        s_ls.move_to(sx, 0.0, cy - 0.011)
+        s_ls.draw_to(sx + 0.012, 0.0, cy + 0.011)
+    strip.attach_new_node(s_ls.create()).set_transparency(TransparencyAttrib.M_alpha)
+
     OnscreenText(
         text=label_text,
-        pos=(left + 0.052, cy - 0.013),
-        scale=0.034,
-        fg=(0.94, 0.99, 1.0, 1.0),
+        pos=(left + 0.072, cy - 0.012),
+        scale=0.033,
+        fg=(0.90, 0.97, 1.0, 1.0),
         shadow=(0, 0, 0, 0.85),
         align=TextNode.ALeft,
         font=font,
@@ -238,7 +428,7 @@ def make_cyan_bar_strip(
     )
     val_np = OnscreenText(
         text=value_text,
-        pos=(right - 0.028, cy - 0.017),
+        pos=(right - 0.032, cy - 0.016),
         scale=0.048,
         fg=(0.98, 1.0, 1.0, 1.0),
         shadow=(0, 0, 0, 0.95),
@@ -250,20 +440,15 @@ def make_cyan_bar_strip(
 
     segs: list[DirectFrame] = []
     if with_segmented_gauge:
-        g_top = bottom - 0.010
-        g_bot = g_top - 0.038
-        DirectFrame(
-            frameColor=(0.02, 0.06, 0.12, 0.92),
-            frameSize=(left, right, g_bot, g_top),
-            parent=strip,
-        )
+        g_top = bottom + 0.004
+        g_bot = bottom - 0.032
         n_segs = 10
         pad = 0.012
-        seg_w = ((right - left) - pad * (n_segs + 1)) / n_segs
+        seg_w = ((right - left - 0.036) - pad * (n_segs + 1)) / n_segs
         for i in range(n_segs):
-            sx0 = left + pad + i * (seg_w + pad)
+            sx0 = left + 0.018 + pad + i * (seg_w + pad)
             sf = DirectFrame(
-                frameColor=(0.24, 0.82, 1.0, 0.94),
+                frameColor=(0.26, 0.88, 1.0, 0.94),
                 frameSize=(sx0, sx0 + seg_w, g_bot + 0.006, g_top - 0.006),
                 parent=strip,
             )
@@ -733,27 +918,36 @@ class GoggleHUD:
 
 
 class AircraftAnalysisWidget:
-    """Top-down 7-part aircraft schematic diagram highlighting the exact struck zone."""
+    """Top-down sleek wireframe-blue 7-part aircraft blueprint highlighting the struck zone."""
 
-    PART_BOXES: dict[HitPartId, tuple[float, float, float, float]] = {
-        # (left, right, bottom, top) relative to diagram center
-        "WINDSHIELD": (-0.042, 0.042, 0.23, 0.32),
-        "FUSELAGE": (-0.048, 0.048, -0.22, 0.22),
-        "LEFT_WING": (-0.34, -0.055, -0.06, 0.09),
-        "RIGHT_WING": (0.055, 0.34, -0.06, 0.09),
-        "LEFT_ENGINE": (-0.21, -0.13, -0.03, 0.07),
-        "RIGHT_ENGINE": (0.13, 0.21, -0.03, 0.07),
-        "TAIL": (-0.14, 0.14, -0.32, -0.23),
+    PART_POLYS: dict[HitPartId, list[tuple[float, float]]] = {
+        "WINDSHIELD": [(-0.026, 0.25), (0.026, 0.25), (0.038, 0.21), (0.0, 0.305), (-0.038, 0.21)],
+        "FUSELAGE": [(-0.046, -0.22), (0.046, -0.22), (0.048, 0.21), (0.0, 0.28), (-0.048, 0.21)],
+        "LEFT_WING": [(-0.048, 0.08), (-0.31, -0.05), (-0.31, -0.10), (-0.048, -0.04)],
+        "RIGHT_WING": [(0.048, 0.08), (0.048, -0.04), (0.31, -0.10), (0.31, -0.05)],
+        "LEFT_ENGINE": [(-0.155, 0.01), (-0.115, 0.01), (-0.115, 0.095), (-0.155, 0.095)],
+        "RIGHT_ENGINE": [(0.115, 0.01), (0.155, 0.01), (0.155, 0.095), (0.115, 0.095)],
+        "TAIL": [(-0.14, -0.27), (0.14, -0.27), (0.04, -0.18), (-0.04, -0.18)],
     }
 
-    PART_LABELS: list[tuple[HitPartId, tuple[float, float], int]] = [
-        ("WINDSHIELD", (0.0, 0.355), TextNode.ACenter),
-        ("FUSELAGE", (0.0, 0.13), TextNode.ACenter),
-        ("LEFT_WING", (-0.35, 0.125), TextNode.ALeft),
-        ("RIGHT_WING", (0.35, 0.125), TextNode.ARight),
-        ("LEFT_ENGINE", (-0.17, -0.10), TextNode.ACenter),
-        ("RIGHT_ENGINE", (0.17, -0.10), TextNode.ACenter),
-        ("TAIL", (0.0, -0.365), TextNode.ACenter),
+    PART_BOXES: dict[HitPartId, tuple[float, float, float, float]] = {
+        "WINDSHIELD": (-0.044, 0.044, 0.21, 0.31),
+        "FUSELAGE": (-0.052, 0.052, -0.22, 0.22),
+        "LEFT_WING": (-0.32, -0.05, -0.11, 0.09),
+        "RIGHT_WING": (0.05, 0.32, -0.11, 0.09),
+        "LEFT_ENGINE": (-0.165, -0.105, 0.00, 0.10),
+        "RIGHT_ENGINE": (0.105, 0.165, 0.00, 0.10),
+        "TAIL": (-0.145, 0.145, -0.28, -0.18),
+    }
+
+    PART_LABELS: list[tuple[HitPartId, tuple[float, float], int, tuple[float, float] | None]] = [
+        ("WINDSHIELD", (0.0, 0.345), TextNode.ACenter, None),
+        ("FUSELAGE", (0.0, 0.065), TextNode.ACenter, None),
+        ("LEFT_WING", (-0.32, 0.13), TextNode.ALeft, (-0.20, 0.01)),
+        ("RIGHT_WING", (0.32, 0.13), TextNode.ARight, (0.20, 0.01)),
+        ("LEFT_ENGINE", (-0.23, -0.165), TextNode.ACenter, (-0.135, 0.005)),
+        ("RIGHT_ENGINE", (0.23, -0.165), TextNode.ACenter, (0.135, 0.005)),
+        ("TAIL", (0.0, -0.325), TextNode.ACenter, None),
     ]
 
     def __init__(
@@ -770,62 +964,56 @@ class AircraftAnalysisWidget:
         self.root.set_pos(center_x, 0, center_z)
         self.root.set_scale(scale)
         self.live_mode = live_mode
-        self.part_frames: dict[HitPartId, DirectFrame] = {}
         self.part_labels: dict[HitPartId, OnscreenText] = {}
         self.outline_np: NodePath | None = None
 
-        # Blueprint frame with crisp border
-        make_ui_panel(
+        title = "機体スキャン" if live_mode else "命中部位スキャン"
+        make_chamfered_panel(
             self.root,
-            left=-0.42,
-            right=0.42,
+            left=-0.43,
+            right=0.43,
             bottom=-0.52,
-            top=0.46,
-            fill_rgba=(0.03, 0.07, 0.13, 0.92),
-            border_rgba=(0.24, 0.78, 0.96, 0.85),
-            accent_rgba=(0.28, 0.90, 1.0, 0.95),
-        )
-
-        title = "機体スキャン" if live_mode else "機体部位スキャン"
-        OnscreenText(
-            text=title,
-            pos=(0, 0.405),
-            scale=0.046 if live_mode else 0.036,
-            fg=(0.45, 0.92, 1.0, 1.0),
-            align=TextNode.ACenter,
+            top=0.49,
+            chamfer=0.032,
+            fill_rgba=(0.02, 0.07, 0.14, 0.88),
+            border_rgba=(0.30, 0.84, 1.0, 0.88),
+            header_height=0.078,
+            header_title=title,
             font=font,
-            parent=self.root,
+            title_scale=0.042 if live_mode else 0.034,
         )
 
-        # Blueprint grid lines
+        # Subtle blueprint grid lines inside card
         ls = LineSegs("scan_grid")
-        ls.set_color(0.14, 0.34, 0.46, 0.45)
+        ls.set_color(0.16, 0.44, 0.60, 0.26)
         for gx in (-0.30, -0.15, 0.0, 0.15, 0.30):
-            ls.move_to(gx, 0, -0.36)
-            ls.draw_to(gx, 0, 0.36)
-        for gz in (-0.30, -0.15, 0.0, 0.15, 0.30):
-            ls.move_to(-0.36, 0, gz)
-            ls.draw_to(0.36, 0, gz)
-        grid_np = self.root.attach_new_node(ls.create())
-        grid_np.set_transparency(TransparencyAttrib.M_alpha)
+            ls.move_to(gx, 0, -0.35)
+            ls.draw_to(gx, 0, 0.37)
+        for gz in (-0.28, -0.14, 0.0, 0.14, 0.28):
+            ls.move_to(-0.37, 0, gz)
+            ls.draw_to(0.37, 0, gz)
+        self.root.attach_new_node(ls.create()).set_transparency(TransparencyAttrib.M_alpha)
 
-        # Render each of the 7 hit zones
-        for pid, (l, r, b, t) in self.PART_BOXES.items():
-            frame = DirectFrame(
-                frameColor=(0.14, 0.28, 0.40, 0.82),
-                frameSize=(l, r, b, t),
-                parent=self.root,
-            )
-            self.part_frames[pid] = frame
+        # Callout leader lines
+        s_ls = LineSegs("blueprint_leaders")
+        s_ls.set_thickness(1.2)
+        s_ls.set_color(0.36, 0.86, 1.0, 0.55)
+        for _, (lx, lz), _, target_pt in self.PART_LABELS:
+            if target_pt is not None:
+                s_ls.move_to(lx * 0.85, 0, lz - 0.015 if lz > 0 else lz + 0.025)
+                s_ls.draw_to(target_pt[0], 0, target_pt[1])
+        self.root.attach_new_node(s_ls.create()).set_transparency(TransparencyAttrib.M_alpha)
+
+        self.parts_layer = self.root.attach_new_node("aircraft_parts_layer")
 
         # Part labels
-        for pid, (lx, lz), align in self.PART_LABELS:
+        for pid, (lx, lz), align, _ in self.PART_LABELS:
             spec = HIT_PART_SPECS[pid]
             lbl = OnscreenText(
                 text=spec.name_jp,
                 pos=(lx, lz),
-                scale=0.035 if live_mode else 0.025,
-                fg=(0.70, 0.86, 0.96, 0.88),
+                scale=0.034 if live_mode else 0.025,
+                fg=(0.76, 0.90, 0.98, 0.90),
                 shadow=(0, 0, 0, 0.95),
                 align=align,
                 font=font,
@@ -834,11 +1022,22 @@ class AircraftAnalysisWidget:
             )
             self.part_labels[pid] = lbl
 
+        # Chamfered footer pill badge
+        make_chamfered_panel(
+            self.root,
+            left=-0.37,
+            right=0.37,
+            bottom=-0.475,
+            top=-0.395,
+            chamfer=0.016,
+            fill_rgba=(0.04, 0.09, 0.14, 0.92),
+            border_rgba=(0.65, 0.58, 0.34, 0.65),
+        )
         self.footer_text = OnscreenText(
             text="",
-            pos=(0, -0.465),
-            scale=0.042 if live_mode else 0.029,
-            fg=(1.0, 0.65, 0.35, 1.0),
+            pos=(0, -0.445),
+            scale=0.038 if live_mode else 0.028,
+            fg=(1.0, 0.84, 0.42, 1.0),
             align=TextNode.ACenter,
             font=font,
             parent=self.root,
@@ -853,24 +1052,29 @@ class AircraftAnalysisWidget:
         footer_override: str | None = None,
         footer_color: tuple[float, float, float, float] | None = None,
     ):
-        for pid, frame in self.part_frames.items():
+        self.parts_layer.node().removeAllChildren()
+        for pid, poly in self.PART_POLYS.items():
             is_hit = pid == hit_part_id
             if is_hit:
-                frame["frameColor"] = (0.98, 0.32, 0.16, 0.95)
+                fill = (0.98, 0.30, 0.14, 0.92)
+                edge = (1.0, 0.85, 0.30, 0.98)
             elif pid in ("LEFT_ENGINE", "RIGHT_ENGINE"):
-                frame["frameColor"] = (0.24, 0.42, 0.56, 0.85)
+                fill = (0.16, 0.40, 0.62, 0.72)
+                edge = (0.45, 0.88, 1.0, 0.82)
             else:
-                frame["frameColor"] = (0.14, 0.28, 0.40, 0.82)
+                fill = (0.12, 0.32, 0.52, 0.64)
+                edge = (0.40, 0.84, 1.0, 0.78)
+            _make_2d_poly(self.parts_layer, f"part_{pid}", poly, fill, edge, thickness=1.5)
 
         for pid, lbl in self.part_labels.items():
             spec = HIT_PART_SPECS[pid]
             if pid == hit_part_id:
                 tag = "LOCK" if self.live_mode else "HIT"
-                lbl.setText(f"▶{spec.name_jp}[{tag}]")
-                lbl.setFg((1.0, 0.92, 0.30, 1.0))
+                lbl.setText(f"▶ {spec.name_jp} [{tag}]")
+                lbl.setFg((1.0, 0.90, 0.34, 1.0))
             else:
                 lbl.setText(spec.name_jp)
-                lbl.setFg((0.70, 0.86, 0.96, 0.88))
+                lbl.setFg((0.76, 0.90, 0.98, 0.90))
 
         if self.outline_np is not None:
             self.outline_np.removeNode()
@@ -878,15 +1082,16 @@ class AircraftAnalysisWidget:
 
         if hit_part_id is not None:
             hl, hr, hb, ht = self.PART_BOXES[hit_part_id]
-            r_ls = LineSegs("hit_outline")
+            pad = 0.016
+            l, r, b, t = hl - pad, hr + pad, hb - pad, ht + pad
+            tick = 0.022
+            r_ls = LineSegs("hit_brackets")
             r_ls.set_thickness(2.6)
-            r_ls.set_color(1.0, 0.92, 0.25, 1.0)
-            pad = 0.015
-            r_ls.move_to(hl - pad, 0, hb - pad)
-            r_ls.draw_to(hr + pad, 0, hb - pad)
-            r_ls.draw_to(hr + pad, 0, ht + pad)
-            r_ls.draw_to(hl - pad, 0, ht + pad)
-            r_ls.draw_to(hl - pad, 0, hb - pad)
+            r_ls.set_color(1.0, 0.88, 0.25, 1.0)
+            for cx, cy, dx, dy in ((l, t, 1, -1), (r, t, -1, -1), (l, b, 1, 1), (r, b, -1, 1)):
+                r_ls.move_to(cx + dx * tick, 0, cy)
+                r_ls.draw_to(cx, 0, cy)
+                r_ls.draw_to(cx, 0, cy + dy * tick)
             self.outline_np = self.root.attach_new_node(r_ls.create())
 
         if footer_override is not None:
@@ -896,6 +1101,6 @@ class AircraftAnalysisWidget:
         elif hit_part_id is not None:
             hit_spec = HIT_PART_SPECS[hit_part_id]
             self.footer_text.setText(
-                f"命中: {hit_spec.name_jp}  (威力+{hit_spec.crash_bonus:.0f} / x{hit_spec.score_multiplier:.2f})"
+                f"命中: {hit_spec.name_jp} (威力 +{hit_spec.crash_bonus:.0f} / x{hit_spec.score_multiplier:.2f})"
             )
-            self.footer_text.setFg((1.0, 0.65, 0.35, 1.0))
+            self.footer_text.setFg((1.0, 0.84, 0.42, 1.0))

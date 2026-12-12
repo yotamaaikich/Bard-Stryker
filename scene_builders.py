@@ -30,7 +30,7 @@ try:
 except ImportError:  # pragma: no cover - optional fallback
     gltf = None
 
-from game_logic import BirdSpec, PlaneSizeSpec, TerrainId, WeatherSpec
+from game_logic import BIRD_SPECS, BirdSpec, PlaneSizeSpec, TerrainId, WeatherSpec
 
 _ASSETS_MODELS_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "assets", "models")
@@ -1164,6 +1164,39 @@ def build_control_room(bird: BirdSpec, bomb_count: int) -> tuple[NodePath, NodeP
         room_bird_np.set_pos(0.8, 6.2, 1.21)
         room_bird_np.set_h(132)
         room_bird_np.set_scale(1.12)
+
+        # Populate left illuminated Drone Display Bays with the 3 mechanical birds (matching reference Hangar)
+        for bay_idx, bay_y in enumerate((4.6, 7.6, 10.6)):
+            bay_bird = build_mechanical_bird(BIRD_SPECS[bay_idx], 0, perched=True)
+            bay_bird.reparent_to(room)
+            bay_bird.set_pos(-6.75, bay_y, 0.74)
+            bay_bird.set_h(265)
+            bay_bird.set_scale(0.92)
+
+        # Crisp cyan hologram & telemetry grid lines on the 3 curved desk monitors
+        for mx, mh in ((-1.36, 22), (-0.20, 0), (0.96, -22)):
+            m_ls = LineSegs(f"desk_mon_gfx_{mx}")
+            m_ls.set_thickness(1.4)
+            m_ls.set_color(0.32, 0.94, 1.0, 0.90)
+            for gz in (-0.16, 0.0, 0.16):
+                m_ls.move_to(-0.40, -0.032, gz)
+                m_ls.draw_to(0.40, -0.032, gz)
+            for gx in (-0.25, 0.0, 0.25):
+                m_ls.move_to(gx, -0.032, -0.20)
+                m_ls.draw_to(gx, -0.032, 0.20)
+            # Small radar ring on each monitor
+            for seg in range(17):
+                a = (seg / 16.0) * math.tau
+                px = math.cos(a) * 0.14
+                pz = math.sin(a) * 0.14
+                if seg == 0:
+                    m_ls.move_to(px, -0.034, pz)
+                else:
+                    m_ls.draw_to(px, -0.034, pz)
+            mnp = room.attach_new_node(m_ls.create())
+            mnp.set_pos(mx, 3.55, 1.22)
+            mnp.set_h(mh)
+
         return room, head_np, room_bird_np
 
     floor_col = (0.09, 0.12, 0.16, 1.0)
@@ -1248,7 +1281,6 @@ def build_control_room(bird: BirdSpec, bomb_count: int) -> tuple[NodePath, NodeP
         rail_led.reparent_to(room)
 
     # Left Wall: 3 Illuminated Drone Display Alcoves ("HANGAR A") showcasing all 3 birds!
-    from game_logic import BIRD_SPECS
     for b_idx, b_spec in enumerate(BIRD_SPECS):
         ay = 4.2 + b_idx * 2.4
         alcove = make_box(f"alcove_{b_idx}", 1.3, 1.9, 2.6, (0.08, 0.12, 0.18, 1.0))
