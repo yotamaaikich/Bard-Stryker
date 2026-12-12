@@ -587,33 +587,33 @@ def build_control_room(bird: BirdSpec, bomb_count: int) -> tuple[NodePath, NodeP
         light_bar.set_pos(0, ly, 4.46)
         light_bar.reparent_to(room)
 
-    # Operator Desk + Dual Telemetry Monitors
-    desk = make_box("desk", 3.4, 1.3, 0.14, desk_col)
-    desk.set_pos(1.4, 4.4, 0.95)
+    # Operator Console & VR Goggle Headset resting cleanly on left side desk
+    desk = make_box("desk", 2.8, 1.1, 0.12, desk_col)
+    desk.set_pos(-1.8, 4.4, 0.95)
+    desk.set_h(-18)
     desk.reparent_to(room)
-    for lx in (-0.1, 2.9):
-        leg = make_box("desk_leg", 0.12, 1.1, 0.95, trim_col)
+    for lx in (-2.8, -0.8):
+        leg = make_box("desk_leg", 0.12, 0.9, 0.95, trim_col)
         leg.set_pos(lx, 4.4, 0.47)
         leg.reparent_to(room)
 
-    for mx, mh in ((0.65, 16), (2.15, -16)):
-        mon = make_box("monitor", 0.95, 0.06, 0.58, (0.06, 0.24, 0.38, 1.0))
-        mon.set_pos(mx, 4.85, 1.42)
+    for mx, mh in ((-2.35, -8), (-1.25, -34)):
+        mon = make_box("monitor", 0.92, 0.06, 0.56, (0.05, 0.22, 0.36, 1.0))
+        mon.set_pos(mx, 4.82, 1.40)
         mon.set_h(mh)
         mon.reparent_to(room)
-        # Glowing cyan bezel + radar lines on monitor face
-        mon_trim = make_box("mon_trim", 0.99, 0.04, 0.62, (0.20, 0.78, 0.96, 1.0))
-        mon_trim.set_pos(mx, 4.86, 1.42)
+        mon_trim = make_box("mon_trim", 0.96, 0.04, 0.60, (0.20, 0.78, 0.96, 1.0))
+        mon_trim.set_pos(mx, 4.83, 1.40)
         mon_trim.set_h(mh)
         mon_trim.reparent_to(room)
         m_ls = LineSegs("mon_grid")
         m_ls.set_color(0.32, 0.96, 1.0, 0.9)
         for gz in (-0.16, 0.0, 0.16):
-            m_ls.move_to(-0.40, -0.04, gz)
-            m_ls.draw_to(0.40, -0.04, gz)
-        for gx in (-0.25, 0.0, 0.25):
-            m_ls.move_to(gx, -0.04, -0.22)
-            m_ls.draw_to(gx, -0.04, 0.22)
+            m_ls.move_to(-0.38, -0.04, gz)
+            m_ls.draw_to(0.38, -0.04, gz)
+        for gx in (-0.24, 0.0, 0.24):
+            m_ls.move_to(gx, -0.04, -0.20)
+            m_ls.draw_to(gx, -0.04, 0.20)
         m_np = mon.attach_new_node(m_ls.create())
         m_np.set_transparency(TransparencyAttrib.M_alpha)
 
@@ -637,65 +637,54 @@ def build_control_room(bird: BirdSpec, bomb_count: int) -> tuple[NodePath, NodeP
         puff.set_pos(cx, cy, cz)
         puff.reparent_to(room)
 
-    # Operator silhouette seated in chair + VR Goggles on head (3rd-person anchor!)
-    operator = NodePath("operator")
-    operator.set_pos(1.4, 3.25, 0.0)
-    operator.reparent_to(room)
-
-    chair_back = make_box("chair_back", 0.65, 0.12, 0.95, (0.15, 0.18, 0.22, 1.0))
-    chair_back.set_pos(0, -0.25, 0.95)
-    chair_back.reparent_to(operator)
-
-    torso = make_lathe(
-        "op_torso",
-        [(0.0, 0.24, 0.0), (0.55, 0.28, 0.0)],
-        (0.22, 0.28, 0.36, 1.0),
-        segments=12,
-        scale_x=1.2,
-        scale_z=0.75,
+    # Distant passenger airliner soaring across the sky outside the launch bay window!
+    sky_plane = build_passenger_plane(
+        PlaneSizeSpec(
+            id="sky_bg",
+            name_jp="",
+            scale=0.32,
+            min_passengers=100,
+            max_passengers=100,
+            crash_threshold=100,
+            turbulence_strength=1.0,
+            score_multiplier=1.0,
+            speed=20.0,
+        )
     )
-    torso.set_pos(0, 0.0, 0.85)
-    torso.set_p(90)
-    torso.reparent_to(operator)
+    sky_plane.reparent_to(room)
+    sky_plane.set_pos(-3.8, 22.0, 2.85)
+    sky_plane.set_hpr(-52, 14, -22)
 
-    head_np = operator.attach_new_node("operator_head")
-    head_np.set_pos(0, 0.05, 1.64)
-    head_profile = [
-        (-0.14 * math.cos(a), 0.14 * math.sin(a), 0.0)
-        for a in [i * math.pi / 8.0 for i in range(9)]
-    ]
-    head_mesh = make_lathe(
-        "op_head",
-        head_profile,
-        (0.76, 0.64, 0.56, 1.0),
-        segments=16,
-    )
-    head_mesh.set_p(90)
-    head_mesh.reparent_to(head_np)
-
-    # VR Goggles + strap worn by operator (clearly visible!)
-    vr_strap = make_box("vr_strap", 0.30, 0.30, 0.05, (0.10, 0.12, 0.16, 1.0))
-    vr_strap.set_pos(0, 0.01, 0.02)
+    # Sleek VR Goggle Headset resting on desk stand (no weird floating beige sphere!)
+    head_np = room.attach_new_node("operator_head")
+    head_np.set_pos(-1.8, 4.25, 1.24)
+    head_np.set_h(-18)
+    vr_stand = make_box("vr_stand", 0.16, 0.16, 0.22, trim_col)
+    vr_stand.set_pos(0, 0, -0.11)
+    vr_stand.reparent_to(head_np)
+    vr_strap = make_box("vr_strap", 0.30, 0.28, 0.05, (0.10, 0.12, 0.16, 1.0))
+    vr_strap.set_pos(0, 0.0, 0.02)
     vr_strap.reparent_to(head_np)
-    vr_visor = make_box("vr_visor", 0.28, 0.14, 0.12, (0.12, 0.15, 0.20, 1.0))
-    vr_visor.set_pos(0, 0.14, 0.02)
+    vr_visor = make_box("vr_visor", 0.30, 0.16, 0.14, (0.12, 0.15, 0.20, 1.0))
+    vr_visor.set_pos(0, 0.10, 0.02)
     vr_visor.reparent_to(head_np)
-    vr_lens = make_box("vr_lens_glow", 0.24, 0.04, 0.06, (0.28, 0.92, 1.0, 1.0))
-    vr_lens.set_pos(0, 0.21, 0.02)
+    vr_lens = make_box("vr_lens_glow", 0.26, 0.04, 0.06, (0.28, 0.92, 1.0, 1.0))
+    vr_lens.set_pos(0, 0.18, 0.02)
     vr_lens.reparent_to(head_np)
 
-    # Launch Rail Pedestal + Mechanical Bird resting inside the room!
-    pedestal = make_box("launch_pedestal", 1.2, 3.6, 0.22, trim_col)
-    pedestal.set_pos(1.4, 7.2, 1.15)
+    # Heroic Center-Right Launch Rail Pedestal + Mechanical Bird
+    pedestal = make_box("launch_pedestal", 1.8, 4.4, 0.24, trim_col)
+    pedestal.set_pos(1.4, 6.8, 1.15)
     pedestal.reparent_to(room)
-    rail = make_box("launch_rail", 0.25, 3.8, 0.08, (0.30, 0.85, 0.95, 1.0))
-    rail.set_pos(1.4, 7.2, 1.30)
+    rail = make_box("launch_rail", 0.30, 4.6, 0.09, (0.28, 0.90, 1.0, 1.0))
+    rail.set_pos(1.4, 6.8, 1.32)
     rail.reparent_to(room)
 
     room_bird_np = build_mechanical_bird(bird, bomb_count)
     room_bird_np.reparent_to(room)
-    room_bird_np.set_pos(1.4, 7.0, 1.72)
-    room_bird_np.set_scale(0.65)
+    room_bird_np.set_pos(1.4, 6.5, 1.82)
+    room_bird_np.set_h(-18)
+    room_bird_np.set_scale(0.84)
 
     return room, head_np, room_bird_np
 

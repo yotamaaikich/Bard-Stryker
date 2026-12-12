@@ -11,6 +11,7 @@ from panda3d.core import (
     NodePath,
     Point2,
     Point3,
+    SamplerState,
     TextNode,
     TransparencyAttrib,
 )
@@ -49,12 +50,53 @@ def load_jp_font(loader):
     for path in FONT_CANDIDATES:
         if os.path.exists(path):
             panda_path = Filename.fromOsSpecific(path).getFullpath()
-            font = loader.loadFont(panda_path, pixelsPerUnit=88, okMissing=True)
+            font = loader.loadFont(
+                panda_path,
+                pixelsPerUnit=96,
+                minFilter=SamplerState.FT_linear,
+                magFilter=SamplerState.FT_linear,
+                okMissing=True,
+            )
             if font is not None:
                 if hasattr(font, "setPageSize"):
                     font.setPageSize(1024, 1024)
                 return font
     return None
+
+
+def make_stat_bar(
+    parent,
+    x: float,
+    z: float,
+    width: float,
+    label: str,
+    ratio: float,
+    font,
+    fill_rgba: tuple[float, float, float, float] = (0.24, 0.86, 1.0, 0.95),
+) -> None:
+    """Render a compact commercial-game horizontal stat bar inside a card."""
+    OnscreenText(
+        text=label,
+        pos=(x, z - 0.008),
+        scale=0.028,
+        fg=(0.76, 0.90, 0.98, 0.95),
+        align=TextNode.ALeft,
+        font=font,
+        parent=parent,
+    )
+    bx0 = x + 0.11
+    bx1 = x + width
+    DirectFrame(
+        frameColor=(0.06, 0.12, 0.20, 0.92),
+        frameSize=(bx0, bx1, z - 0.010, z + 0.010),
+        parent=parent,
+    )
+    r = max(0.05, min(1.0, ratio))
+    DirectFrame(
+        frameColor=fill_rgba,
+        frameSize=(bx0, bx0 + (bx1 - bx0) * r, z - 0.008, z + 0.008),
+        parent=parent,
+    )
 
 
 def make_ui_panel(
