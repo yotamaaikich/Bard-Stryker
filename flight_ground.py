@@ -39,28 +39,46 @@ uniform mat4 p3d_ModelMatrix;
 uniform vec3 camera_world_position;
 in vec4 p3d_Vertex;
 out vec3 pos;
+out vec3 slopeNormal;
 """
     + NOISE
     + """
+#ifndef OCEAN
+float ridge(vec2 p) {
+    return 1.-abs(2.*noise(p)-1.);
+}
+float elevation(vec2 w){
+    float d=length(w-camera_world_position.xy);
+    // Distort the watershed before adding smaller spurs. Keep the approach
+    // flat enough for the buildings and flight path on each map.
+    vec2 p=w*.00065;
+    p+=.22*vec2(noise(p*1.71),noise(p*1.63+7.3));
+    mat2 turn=mat2(.8,.6,-.6,.8);
+    float mass=noise(p*1.04+.21);
+    float folds=.48*ridge(p*1.62)+.27*ridge(turn*p*3.7)
+                +.16*ridge(p*7.8)+.09*ridge(turn*p*16.2);
+    float relief=(.21+.79*mass)*(.24+.76*folds);
+    #ifdef MOUNTAIN
+        float z=3.+(110.+smoothstep(820.,3150.,d)*850.)*relief;
+    #elif defined(PLAINS)
+        float z=10.*mass+smoothstep(1550.,3550.,d)*435.*relief;
+    #else
+        float z=smoothstep(1800.,3270.,d)*605.*relief;
+    #endif
+    z*=1.-smoothstep(3960.,5600.,d);
+    return z*mix(smoothstep(0.,75.,camera_world_position.z),1.,smoothstep(90.,165.,d));
+}
+#endif
 void main() {
     vec4 local=p3d_Vertex;
     vec2 w=(p3d_ModelMatrix*local).xy;
-    float d=length(w-camera_world_position.xy);
-#ifndef OCEAN
-    vec2 q=w*0.0016;
-    float small=noise(q*6.3)*.075+noise(q*14.)*.038;
-    float mountain=noise(q*.68)*.64+noise(q*1.83)*.25+small;
-    float nearField=smoothstep(710.,2340.,d);
-    // Distant ridges are decorative. Keep the playable airspace clear.
-    #ifdef MOUNTAIN
-        local.z = 3.+(95.+nearField*535.)*pow(mountain,1.64);
-    #elif defined(PLAINS)
-        local.z = 13.*mountain+smoothstep(1100.,3000.,d)*490.*mountain*mountain;
-    #else
-        local.z = smoothstep(1750.,3300.,d)*560.*mountain*mountain;
-    #endif
-    local.z *= smoothstep(0., 70.,camera_world_position.z)+smoothstep(95.,150.,d)
-               *(1.-smoothstep(0.,70.,camera_world_position.z));
+#ifdef OCEAN
+    slopeNormal=vec3(0.,0.,1.);
+#else
+    local.z=elevation(w);
+    vec2 h=vec2(25.,0.);
+    slopeNormal=normalize(vec3(elevation(w-h)-elevation(w+h),
+                               elevation(w-h.yx)-elevation(w+h.yx), 2.*h.x));
 #endif
     pos=(p3d_ModelMatrix*local).xyz;
     gl_Position=p3d_ModelViewProjectionMatrix*local;
@@ -88,6 +106,8 @@ vec3 atmosphere(vec3 c,float d){
 SURFACE = (
     """#version 130
 uniform float seconds;
+uniform sampler2D woodland;
+in vec3 slopeNormal;
 """
     + COLOR
     + NOISE
@@ -97,6 +117,33 @@ float swell(vec2 u) {
     u.y*=2.8;
     float w=noise(u+seconds*.4)+.44*noise(u*2.45-seconds*.74);
     return w+.24*noise(u*5.56+seconds*1.1);
+}
+// Two small tracts of uninterrupted canopy in fields.png. Mirror and rotate
+// them at different scales so a forest never inherits streets or farm plots.
+float canopy(vec2 p,float grove){
+    vec2 a=abs(fract(p/153.)*2.-1.);
+    vec2 b=abs(fract(mat2(.8,.6,-.6,.8)*p/219.)*2.-1.);
+    float pine=texture(woodland,vec2(.105,.562)+a*.081,-.65).g;
+    float leaf=texture(woodland,vec2(.253,.408)+b*.072,-.65).g;
+    return mix(pine,leaf,smoothstep(.18,.84,grove));
+}
+vec3 hillside(vec3 n,float d) {
+    vec2 p=pos.xy;
+    float grove=.68*noise(p*.009)+.32*noise(p*.028);
+    float grain=canopy(p,grove);
+    float crag=.59*noise(p*.063+pos.z*.019)+.41*noise(p*.181+pos.z*.17);
+    float exposed=1.-n.z+.33*(crag-.48)+pos.z*.00048;
+    float stone=smoothstep(.26,.46,exposed+.25*(grain-.25));
+    vec3 trees=mix(vec3(.038,.103,.092),vec3(.218,.248,.117),grove);
+    vec3 rock=mix(vec3(.12,.135,.151),vec3(.53,.51,.47),crag);
+    vec3 land=mix(trees*(.36+2.46*grain),rock*(.65+grain),stone);
+    float sun=max(dot(n,normalize(vec3(-.73,.22,.59))),0.);
+    land*=mix(vec3(.45,.59,.82),vec3(1.45,1.36,1.10),sun)*shadow(p);
+    land*=mix(vec3(1.),vec3(.53,.64,.77),wet);
+    float fog=1.-exp(-pow(d*(.000305+.00016*wet),1.83));
+    fog+=.29*(1.-fog)*(1.-smoothstep(65.,260.,pos.z))*smoothstep(300.,1800.,d);
+    vec3 mist=mix(haze*vec3(.82,.91,.99),haze,smoothstep(2100.,5700.,d));
+    return linearLight(mix(mix(land,mist,fog),haze,smoothstep(4350.,5640.,d)));
 }
 void main(){
     vec3 view=camera_world_position-pos;
@@ -113,27 +160,27 @@ void main(){
     float edge=pow(1.-max(dot(n,normalize(view)),0.),3.);
     c=mix(vec3(.032,.188,.248), vec3(.125,.332,.39),smoothstep(.2,1.4,h));
     c=mix(c,haze,edge*.85)+vec3(.84,.74,.58)*(pow(spec,140.)*.48+pow(spec,580.)*1.02);
+    gl_FragColor=vec4(atmosphere(c,d),1.);
+#elif defined(MOUNTAIN)
+    gl_FragColor=vec4(hillside(normalize(slopeNormal),d),1.);
 #else
     vec2 uv=p/1110.+vec2(.612,.425);
+    float extent=length(view.xy)+(noise(p*.0039)-.5)*220.;
     #ifdef CITY
         c=texture(detail,uv).rgb;
         c=mix(c,vec3(.119,.182,.21),.14);
+        float forest=smoothstep(1390.,1680.,extent);
     #else
         float mask=smoothstep(.24,.79,noise(p*.0019));
         vec3 base=texture(detail,uv).rgb;
         vec3 second=texture(detail,mat2(.63,.53,-.53,.63)*uv+0.181).rgb;
-        c=mix(base,second,mask);
-        #ifdef MOUNTAIN
-            c=mix(c,vec3(.072,.164,.118),.58);
-            c+=.095*(noise(p*.12)-.5);
-        #else
-            c=mix(c,vec3(.19,.245,.25),.25);
-        #endif
+        c=mix(mix(base,second,mask),vec3(.19,.245,.25),.25);
+        float forest=smoothstep(1070.,1440.,extent);
     #endif
-    vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
+    vec3 n=normalize(slopeNormal);
     c*=.64+.66*max(dot(n,vec3(-.54,.67,.51)),0.);
+    gl_FragColor=vec4(mix(atmosphere(c,d),hillside(n,d),forest),1.);
 #endif
-    gl_FragColor=vec4(atmosphere(c,d),1.);
 }
 """
 )
@@ -149,7 +196,10 @@ out vec3 pos;
 void main() {
     vec4 v=p3d_Vertex;
     float dist=length((p3d_ModelMatrix*v).xy-camera_world_position.xy);
-    v.z*=(1.-smoothstep(1370.,1720.,dist))*smoothstep(5.,55.,camera_world_position.z+dist*.40);
+    v.z*=smoothstep(5.,55.,camera_world_position.z+dist*.40);
+    // Sink the whole building. Flattening only its height left a white roof
+    // drawn at ground level among the trees.
+    v.z-=175.*smoothstep(1290.,1650.,dist);
     pos = (p3d_ModelMatrix*v).xyz;
     side=p3d_Normal;
     gl_Position = p3d_ModelViewProjectionMatrix*v;
@@ -212,11 +262,14 @@ def mesh(name, data, indices, normals=False):
     return node
 
 
+GRID_STEP = 32
+
+
 @lru_cache(maxsize=1)
 def ground_grid():
     points, indices = array("f"), array("I")
-    n = 241
-    axis = [math.sinh((i / (n - 1) - 0.5) * 5.6) * 661 for i in range(n)]
+    n = 361
+    axis = [(i - n // 2) * GRID_STEP for i in range(n)]
     for i, y in enumerate(axis):
         for j, x in enumerate(axis):
             points.extend((x, y, 0))
@@ -299,6 +352,7 @@ class Terrain:
         self.root.set_shader_input("seconds", 0.0)
         self.root.set_shader_input("detail", texture("city" if region == "CITY" else "fields"))
         self.surface = self.root.attach_new_node(ground_grid().make_copy())
+        self.surface.set_shader_input("woodland", texture("fields"))
         define = f"#version 130\n#define {region}"
         self.surface.set_shader(
             shader(SURFACE_VERT.replace("#version 130", define), SURFACE.replace("#version 130", define)), 10
@@ -321,7 +375,10 @@ class Terrain:
         self.update(origin, 0.0)
 
     def update(self, pos, seconds):
-        self.surface.set_pos(pos[0], pos[1], 0)
+        # Step by whole cells so the triangulation stays fixed as the camera moves.
+        x = round(pos[0] / GRID_STEP) * GRID_STEP
+        y = round(pos[1] / GRID_STEP) * GRID_STEP
+        self.surface.set_pos(x, y, 0)
         self.root.set_shader_input("seconds", float(seconds))
         anchor = round(pos[0] / 1110.0), round(pos[1] / 1110.0)
         if self.tiles and self.anchor != anchor:
