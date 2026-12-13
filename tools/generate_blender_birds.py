@@ -382,18 +382,18 @@ def _species_profile(bird_id: str, perched: bool) -> dict:
         stations = [
             (-0.80, 0.01, -0.05, 0.06),
             (-0.58, 0.10, -0.11, 0.16),
-            (-0.32, 0.19, -0.19, 0.25),
-            (-0.04, 0.25, -0.24, 0.30),
-            (0.18, 0.28, -0.22, 0.29),
-            (0.34, 0.32, -0.11, 0.24),
-            (0.44, 0.38, 0.03, 0.20),   # compact tucked sparrow neck
+            (-0.32, 0.19, -0.205, 0.25),
+            (-0.04, 0.25, -0.27, 0.30),
+            (0.18, 0.28, -0.258, 0.30),
+            (0.34, 0.32, -0.17, 0.26),
+            (0.44, 0.38, -0.035, 0.218),   # compact tucked sparrow neck
             (0.52, 0.45, 0.13, 0.192),  # rear cranium
             (0.62, 0.46, 0.18, 0.180),  # flat-arched crown peak
             (0.73, 0.40, 0.19, 0.132),  # brow / eye
             (0.80, 0.33, 0.21, 0.072),  # beak root
         ]
-        beak = (0.79, 0.270, 0.20, -0.045, 0.056)
-        eye = (0.134, 0.69, 0.325, 0.033)
+        beak = (0.79, 0.270, 0.22, -0.094, 0.056)
+        eye = (0.134, 0.69, 0.325, 0.044)
         leg_h, hip_x, leg_s = 0.64, 0.135, 0.96
 
     tilt = math.radians(16.0 if perched else 0.0)
@@ -601,14 +601,24 @@ def _build_beak_and_optics(
         bpy.ops.mesh.primitive_torus_add(
             major_segments=24,
             minor_segments=10,
-            major_radius=er * 0.64,
-            minor_radius=er * 0.17,
+            major_radius=er * 0.61,
+            minor_radius=er * 0.078,
             location=loc + out_n * 0.017,
         )
         iris = bpy.context.active_object
         iris.rotation_euler = Euler((math.radians(90) + tilt, 0.0, yaw), "XYZ")
         iris.data.materials.append(eye_mat)
         objs.append(iris)
+        # Polished convex glass over a dark recessed optic.
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=12,
+            radius=er*.53, location=loc + out_n*.018)
+        dome = bpy.context.active_object
+        dome.rotation_euler = iris.rotation_euler
+        dome.scale.z = .54
+        dome.data.materials.append(glass_mat)
+        for face in dome.data.polygons:
+            face.use_smooth = True
+        objs.append(dome)
 
     return objs
 
@@ -670,6 +680,83 @@ def _add_plume(bm, uv_map, surface):
         rings.append(ring)
     bm.faces.new(list(reversed(rings[0])))
     bm.faces.new(rings[-1])
+
+
+def _build_mantle(bird_id, cfg, frame_mat):
+    """Offset successive rows of overlapping plates along the body cross sections."""
+    stations = np.array(cfg["stations"])
+    transform = Matrix.Rotation(cfg["tilt"], 3, "X")
+    palette = {
+        "falcon": ((.19, .132, .10), (.62, .66, .68), (.15, .165, .185)),
+        "eagle": ((.73, .69, .60), (.23, .195, .16), (.083, .066, .05)),
+        "swallow": ((.034, .071, .133), (.68, .76, .80), (.045, .095, .145)),
+    }[bird_id]
+    materials = [frame_mat]
+    for k, rgb in enumerate(palette):
+        for variant, value in enumerate((.54, .81, 1.)):
+            materials.append(_make_simple_mat(
+                f"mantle_{k}_{variant}", (*[v*value for v in rgb], 1.0),
+                metallic=.51, roughness=.32+.055*variant,
+            ))
+
+    bm = bmesh.new()
+    uvmap = {}
+    shift = cfg["eye"][1] - .69
+
+    # Arc zero faces the side, positive angles point towards the crown.
+    def plate_point(t, w, ridge):
+        y = start + (end-start)*t + .016*w*t
+        _, top, bottom, radius = [np.interp(y, stations[:, 0], c) for c in stations.T]
+        phi = angle + span*w + drift*t
+        s, c = math.sin(phi), math.cos(phi)
+        # Slide each root under the preceding shell. Free tips follow the
+        # curvature rather than lifting away from the contour at the neck.
+        offset = lift*(.38+.62*t) + .009*ridge - .019*(1.-t)**5
+        x = c*(radius*(1.-.08*s)+offset)
+        z = (top+bottom)*.5 + s*((top-bottom)*.5+offset)
+        return transform @ Vector((side*x, y, z)), (t, w)
+
+    def layer(y0, y1, low, high, count, sweep, base, depth):
+        nonlocal start, end, angle, span, drift, lift
+        delta = (high-low)/count
+        for i in range(count):
+            start = y0 - .008*(i%2)
+            end = y1 - .014*math.sin(i*2.4) - .036*math.sin(math.pi*i/count)
+            angle = low + (i+.5)*delta
+            span, drift, lift = delta*.56, sweep, depth
+            at = len(bm.faces)
+            _add_plume(bm, uvmap, plate_point)
+            bm.faces.ensure_lookup_table()
+            for j in range(at, len(bm.faces)):
+                side_index = (j-at)%6
+                bm.faces[j].material_index = (0 if side_index in (0,5) else
+                    1+base*3+(i*5+count)%3)
+
+    start = end = angle = span = drift = lift = 0.
+    for side in (-1, 1):
+        layer(.34, .045, .47, 1.56, 4, .07, 2, .022)
+        layer(.45+shift, .215, -.06, 1.55, 6, .04, 0, .023)
+        layer(.56+shift, .37+shift, .24, 1.54, 4, .035, 0, .028)
+        layer(.684+shift, .48+shift, .61, 1.57, 4, -.05, 0, .031)
+        layer(.31, .052, -1.56, -.24, 4, -.05, 1, .016)
+        layer(.412+shift, .19, -1.56, -.14, 4, -.035, 1, .027)
+        layer(.525+shift, .322+shift, -1.5, .14, 5, -.12, 2, .027)
+        layer(.625+shift, .427+shift, -1.28, -.03, 4, -.04, 1 if bird_id != "eagle" else 0, .032)
+        layer(.706+shift, .549+shift, -1.03, -.25, 2, .035, 1 if bird_id != "swallow" else 2, .027)
+
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    mesh = bpy.data.meshes.new(f"{bird_id}_mantle")
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new(mesh.name, mesh)
+    bpy.context.collection.objects.link(obj)
+    for mat in materials:
+        obj.data.materials.append(mat)
+    for face in obj.data.polygons:
+        face.use_smooth = True
+    _apply_subsurf(obj, 1)
+    return obj
+
 
 
 def _build_sleek_folded_wings(
@@ -1091,7 +1178,7 @@ def export_bird(bird_id: str, perched: bool):
     body = _build_unified_bird_body(bird_id, cfg, body_mat)
     head_parts = _build_beak_and_optics(bird_id, cfg, beak_mat, frame_mat, glass_mat, eye_mat)
     tail = _build_tail(bird_id, cfg, wing_mat)
-    all_body = [body] + head_parts + tail
+    all_body = [body, _build_mantle(bird_id, cfg, frame_mat)] + head_parts + tail
 
     if perched:
         wings = _build_sleek_folded_wings(bird_id, cfg, wing_mat, led_mat, frame_mat)

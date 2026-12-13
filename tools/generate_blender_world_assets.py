@@ -11,7 +11,7 @@ import os
 
 import bpy
 import bmesh
-from mathutils import Euler, Matrix, Vector
+from mathutils import Euler, Vector
 
 OUT_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "assets", "models")
@@ -163,55 +163,127 @@ def export_airliner(quad_engine: bool, out_path: str):
     clear_scene()
     white = make_mat("white", (0.94, 0.96, 0.99, 1.0), metallic=0.18, roughness=0.28)
     belly = make_mat("belly", (0.76, 0.80, 0.86, 1.0), metallic=0.32, roughness=0.34)
-    navy = make_mat("navy", (0.08, 0.20, 0.48, 1.0), metallic=0.30, roughness=0.30)
-    stripe = make_mat("stripe", (0.14, 0.46, 0.86, 1.0), metallic=0.25, roughness=0.28)
+    navy = make_mat("navy", (0.014, 0.054, 0.108, 1.0), metallic=0.30, roughness=0.30)
+    stripe = make_mat("stripe", (0.024, 0.24, 0.46, 1.0), metallic=0.25, roughness=0.28)
     silver = make_mat("silver", (0.82, 0.86, 0.90, 1.0), metallic=0.92, roughness=0.18)
-    wing_col = make_mat("wing_col", (0.86, 0.89, 0.94, 1.0), metallic=0.35, roughness=0.32)
-    glass = make_mat("glass", (0.04, 0.08, 0.14, 1.0), metallic=0.10, roughness=0.08)
+    glass = make_mat("glass", (0.009, 0.024, 0.044, 1.0), metallic=0.10, roughness=0.08)
     dark_core = make_mat("dark_core", (0.08, 0.10, 0.14, 1.0), metallic=0.72, roughness=0.36)
     red_led = make_mat("red_led", (1.0, 0.16, 0.16, 1.0), 0.0, 0.2, (1.0, 0.16, 0.16, 1.0), 3.0)
     grn_led = make_mat("grn_led", (0.16, 1.0, 0.34, 1.0), 0.0, 0.2, (0.16, 1.0, 0.34, 1.0), 3.0)
 
-    # 1. Sleek PA-320L Fuselage (Subsurf smoothed with navy cheatline + cockpit window band)
-    bm = bmesh.new()
-    fuse_rings = [
-        (Vector((0, -14.2, 0.45)), 0.10, 0.10),
-        (Vector((0, -12.6, 0.36)), 0.58, 0.62),
-        (Vector((0, -10.2, 0.20)), 1.24, 1.32),
-        (Vector((0, -6.8, 0.02)), 1.88, 1.98),
-        (Vector((0, 0.0, 0.0)), 1.94, 2.04),
-        (Vector((0, 7.6, -0.02)), 1.92, 2.02),
-        (Vector((0, 10.4, -0.10)), 1.66, 1.72),
-        (Vector((0, 12.2, -0.26)), 1.12, 1.16),
-        (Vector((0, 13.5, -0.44)), 0.56, 0.54),
-        (Vector((0, 14.2, -0.52)), 0.12, 0.12),
+    # The fuselage, cabin trim and wraparound glazing share a single curved
+    # surface. In particular, window frames cannot hover off a tapered body.
+    trim = make_mat("aluminium", (.26, .29, .32, 1), metallic=.45, roughness=.38)
+    seam = make_mat("join", (.38, .42, .47, 1), metallic=.34, roughness=.49)
+    gold = make_mat("ochre", (.92, .43, .086, 1), metallic=.12)
+    profile = [
+        (-14.3, .03, .03, .61), (-13.9, .18, .18, .61),
+        (-12.6, .59, .54, .59), (-11.1, 1.05, .91,.53), (-9.4, 1.49, 1.38,.35),
+        (-7.4, 1.73, 1.72, .075), (-5.6, 1.8,1.855,0.),
+        (6.75,1.8,1.855,0.), (9.34,1.784,1.82,-.02),
+        (10.67,1.682,1.69,-.086), (11.57,1.55,1.50,-.151),
+        (12.31,1.365,1.184,-.308), (12.81,1.175,.957,-.429),
+        (13.46,.895,.709,-.512), (13.92,.552,.477,-.545),
+        (14.16,.284,.26,-.545), (14.23,.132,.129,-.54), (14.245,.018,.018,-.54),
     ]
-    build_lofted_tube(bm, fuse_rings, seg=28)
-    bm.normal_update()
+
+    def section(y):
+        for i, (a,b) in enumerate(zip(profile,profile[1:])):
+            if y <= b[0]:
+                prev = profile[max(0,i-1)]
+                nxt = profile[min(len(profile)-1,i+2)]
+                span = b[0]-a[0]
+                t = (y-a[0])/span
+                for k in range(1,4):
+                    s0 = (b[k]-prev[k])/(b[0]-prev[0])
+                    s1 = (nxt[k]-a[k])/(nxt[0]-a[0])
+                    yield (a[k]*(1+2*t)+s0*span*t)*(1-t)**2+(b[k]*(3-2*t)-s1*span*(1-t))*t*t
+                break
+
+    bm = bmesh.new()
+    rings = []
+    for a,b in zip(profile,profile[1:]):
+        for k in range(6):
+            y = a[0]+k*(b[0]-a[0])/6
+            rx,rz,z = section(y)
+            rings.append((Vector((0,y,z)),rx,rz))
+    rings.append((Vector((0,14.245,-.54)),.018,.018))
+    build_lofted_tube(bm, rings, seg=80)
     for f in bm.faces:
-        c = f.calc_center_median()
-        if 9.8 < c.y < 12.1 and c.z > 0.36 and abs(c.x) < 1.35:
-            f.material_index = 3  # Dark windshield wrap
-        elif -7.6 < c.y < 9.2 and -0.22 < c.z < 0.08 and abs(c.x) > 1.3:
-            f.material_index = 1  # Sweeping blue airline stripe
-        elif c.z < -0.95:
-            f.material_index = 2  # Lower belly grey
-        else:
-            f.material_index = 0
-    fuse_obj = create_obj("fuselage", bm, [white, stripe, belly, glass], smooth=True)
-    add_subsurf(fuse_obj, levels=1)
+        if f.calc_center_median().z < -1.02:
+            f.material_index = 1
+    bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces))
+    create_obj("fuselage",bm,[white,belly],smooth=True)
 
-    # Recessed passenger cabin windows on left and right sides
-    for side in (-1, 1):
-        for w_i in range(16):
-            wy = -6.6 + w_i * 0.98
-            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(side * 1.91, wy, 0.50))
-            win = bpy.context.active_object
-            win.scale = (0.10, 0.36, 0.44)
-            bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
-            add_bevel(win, 0.03, 1)
-            win.data.materials.append(glass)
+    skin = bmesh.new()
+    def point(side,y,angle,lift):
+        rx,rz,z = section(y)
+        return skin.verts.new((side*(rx+lift)*math.cos(angle), y, z+(rz+lift)*math.sin(angle)))
 
+    def panel(side, uv, mat, lift):
+        verts = [point(side,y,angle,lift) for y,angle in uv]
+        face = skin.faces.new(verts)
+        face.material_index = mat
+        face.normal_update()
+        if face.normal.dot(Vector((side,0,0))) < 0:
+            face.normal_flip()
+
+    def pane(side, y, phi, width, height, slot, off):
+        def rounded(value):
+            return math.copysign(abs(value)**.66,value)
+
+        body = []
+        for j in range(24):
+            angle = math.tau*j/24
+            body.append((y+width*rounded(math.cos(angle)),phi+height*rounded(math.sin(angle))))
+        panel(side,body,slot,off)
+
+    for side in (-1,1):
+        for width, desc, mat in ((.133,0,1),(.042,.17,2),(.013,.246,3)):
+            prev = None
+            for i in range(121):
+                y = -13.+i/5.
+                sweep = -.244 + .76*max(0.,(-y-3.)/10.)**2
+                factor = min(1.,(11.1-y)*.38)
+                here = [(y,sweep+desc*factor+d*width*factor) for d in (-1,1)]
+                if prev:
+                    panel(side, [prev[0],here[0],here[1],prev[1]],mat,.009)
+                prev=here
+        for i in range(27):
+            y = -7.44+i*.631
+            pane(side,y,.222,.149,.117,4,.017)
+            pane(side,y,.222,.121,.1,0,.028)
+        for y in (-8.54,9.84):
+            # Door outline follows the cross section instead of a flat decal.
+            for i in range(23):
+                angle=-.49+i*.0475
+                for edge in (y-.414,y+.414):
+                    panel(side,[(edge,angle),(edge+.02,angle),(edge+.02,angle+.048),
+                                (edge,angle+.048)],4,.018)
+            for angle in (-.49,.601):
+                panel(side,[(y-.414,angle),(y+.434,angle),(y+.434,angle+.012),
+                            (y-.414,angle+.012)],4,.021)
+            pane(side,y,.222,.089,.066,0,.028)
+            pane(side,y-.145,.036,.076,.012,4,.028)
+        # Split the cockpit glass into six panes with narrow ivory mullions.
+        for edges in (
+            ((10.64,.409,10.91,.742),(11.22,.424,11.41,.806)),
+            ((11.28,.424,11.47,.82),(12.05,.668,11.99,1.047)),
+            ((12.094,.702,12.02,1.072),(12.98,1.549,12.346,1.549)),
+        ):
+            def sample(u,v):
+                a,b,c,d = [l+(r-l)*u for l,r in zip(*edges)]
+                return a+(c-a)*v, b+(d-b)*v
+            for i in range(10):
+                for j in range(6):
+                    coords=[sample((i+u)/10,(j+v)/6) for u,v in ((0,0),(1,0),(1,1),(0,1))]
+                    panel(side,coords,0,.019)
+        for y in (-10.,-6.58,-4.03,-1.48,1.07,3.62,6.17,8.72,10.4,13.16):
+            for i in range(52):
+                t=-1.56+i*.06
+                panel(side,[(y,t),(y+.011,t),(y+.011,t+.06),(y,t+.06)],5,.01)
+    create_obj("paint and glazing",skin,[glass,navy,stripe,gold,trim,seam],smooth=False)
+    for side in (-1,1):
         # Swept Main Wing + Blended Upturned Winglet + Wingtip Strobe
         make_swept_surface(
             f"main_wing_{side}",
@@ -223,7 +295,7 @@ def export_airliner(quad_engine: bool, out_path: str):
             sweep_y=5.4,
             dihedral_z=1.05,
             thickness=0.68,
-            mat=wing_col,
+            mat=belly,
             subsurf=1,
         )
 
@@ -287,12 +359,15 @@ def export_airliner(quad_engine: bool, out_path: str):
                 (Vector((side * ex, ey - 0.85 * es, ez)), er * 0.95, er * 0.95),
                 (Vector((side * ex, ey + 0.55 * es, ez)), er * 1.02, er * 1.02),
                 (Vector((side * ex, ey + 1.65 * es, ez)), er * 0.98, er * 0.98),
-                (Vector((side * ex, ey + 1.92 * es, ez)), er * 0.88, er * 0.88),
+                (Vector((side * ex, ey + 1.92 * es, ez)), er * 0.95, er * 0.95),
+                (Vector((side * ex, ey + 2.01 * es, ez)), er * 0.87, er * 0.87),
+                (Vector((side * ex, ey + 1.91 * es, ez)), er * 0.80, er * 0.80),
+                (Vector((side * ex, ey + 1.11 * es, ez)), er * 0.79, er * 0.79),
             ]
-            build_lofted_tube(nbm, nrings, seg=22, cap_start=True, cap_end=False)
+            build_lofted_tube(nbm, nrings, seg=48, cap_start=True, cap_end=False)
             for f in nbm.faces:
                 f.material_index = 1 if f.calc_center_median().y > ey + 1.48 * es else 0
-            nac = create_obj(f"nacelle_{side}_{e_idx}", nbm, [wing_col, silver], smooth=True)
+            nac = create_obj(f"nacelle_{side}_{e_idx}", nbm, [navy, silver], smooth=True)
             add_subsurf(nac, levels=1)
 
             # Dark intake core + 16 radial turbine blades + nose spinner cone
@@ -300,7 +375,7 @@ def export_airliner(quad_engine: bool, out_path: str):
                 vertices=20,
                 radius=er * 0.84,
                 depth=0.45 * es,
-                location=(side * ex, ey + 1.40 * es, ez),
+                location=(side * ex, ey + 1.03 * es, ez),
             )
             core = bpy.context.active_object
             core.rotation_euler = Euler((math.radians(90), 0, 0), "XYZ")
@@ -310,22 +385,22 @@ def export_airliner(quad_engine: bool, out_path: str):
                 ang = (b_i / 16.0) * math.tau
                 bx = side * ex + math.cos(ang) * er * 0.44
                 bz = ez + math.sin(ang) * er * 0.44
-                bpy.ops.mesh.primitive_cube_add(size=1.0, location=(bx, ey + 1.58 * es, bz))
+                bpy.ops.mesh.primitive_cube_add(size=1.0, location=(bx, ey + 1.35 * es, bz))
                 bl = bpy.context.active_object
                 bl.scale = (er * 0.64, 0.05 * es, 0.09 * es)
-                bl.rotation_euler = Euler((math.radians(24), ang, 0.0), "XYZ")
-                bl.data.materials.append(silver)
+                bl.rotation_euler = Euler((math.radians(34), -ang, 0.0), "XYZ")
+                bl.data.materials.append(trim)
 
             bpy.ops.mesh.primitive_cone_add(
                 vertices=16,
                 radius1=er * 0.28,
                 radius2=0.02 * es,
                 depth=0.58 * es,
-                location=(side * ex, ey + 1.76 * es, ez),
+                location=(side * ex, ey + 1.55 * es, ez),
             )
             spin = bpy.context.active_object
             spin.rotation_euler = Euler((math.radians(-90), 0, 0), "XYZ")
-            spin.data.materials.append(white)
+            spin.data.materials.append(trim)
 
     # Tall Swept Vertical Tail Fin (+Z upward via -90° roll around Y!)
     vtail = make_swept_surface(
@@ -344,6 +419,21 @@ def export_airliner(quad_engine: bool, out_path: str):
     vtail.location = Vector((0.0, -11.4, 1.0))
     vtail.rotation_euler = Euler((0.0, math.radians(-90), 0.0), "XYZ")
 
+    # A swept two-tone fin marking shared with the hangar title.
+    mark = bmesh.new()
+    for side in (-1,1):
+        for i in range(3):
+            z=3.38+.54*i
+            y=-12.59-.29*i
+            x=.126*side
+            face=mark.faces.new([mark.verts.new(v) for v in [
+                (x,y+.33,z+.28),(x,y+.57,z-.09),(x,y-.49,z+.09),
+                (x,y-.85,z+.47)]])
+            face.normal_update()
+            if face.normal.x*side<0:
+                face.normal_flip()
+            face.material_index = int(i==2)
+    create_obj("fin insignia",mark,[white,gold],smooth=False)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     bpy.ops.export_scene.gltf(filepath=out_path, export_format="GLB", export_yup=True)
     print(f"Exported Blender Airliner GLB: {out_path}")
