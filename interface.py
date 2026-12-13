@@ -330,7 +330,7 @@ class Interface:
             )
             if step == 1
             else (
-                ("消費電力", f"{drain:.1f} Wh/s"),
+                ("通常消費", f"{drain:.2f} Wh/s"),
                 ("搭載量", f"{load.bomb_count}"),
                 ("電力上限", f"{cell.capacity:.0f} Wh"),
             )
