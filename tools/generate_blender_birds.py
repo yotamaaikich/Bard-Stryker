@@ -16,6 +16,7 @@ import bpy
 import bmesh
 import numpy as np
 from mathutils import Euler, Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 OUT_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "assets", "models")
@@ -200,38 +201,17 @@ def make_body_pbr_material(bird_id: str, size: int = 512) -> bpy.types.Material:
         rough = np.where(top_w > 0.5, 0.24, 0.30)
 
     else:
-        # BS-01 Falcon / Armored Mechanical Sparrow (faithful clean plumage matching BS-01 Sparrow!)
+        # Bronze mantle and light breast. The facial mask is part of the skull.
         chestnut = np.array([0.28, 0.17, 0.11], dtype=np.float32)
         armor_white = np.array([0.82, 0.85, 0.89], dtype=np.float32)
-        cheek_white = np.array([0.88, 0.90, 0.93], dtype=np.float32)
-        charcoal = np.array([0.09, 0.10, 0.13], dtype=np.float32)
 
         # Curved dorsal chestnut back -> smoothly transitions up onto crown cap
         back_line = 0.48 + 0.24 * _smoothstep(0.58, 0.86, uu)
         dorsal_w = _smoothstep(back_line - 0.025, back_line + 0.025, vv)
         col = armor_white * (1.0 - dorsal_w[..., None]) + chestnut * dorsal_w[..., None]
 
-        # Crisp white cheek shield below eye (u: 0.72..0.90, v: 0.54..0.72)
-        cheek_u = _smoothstep(0.68, 0.73, uu) * (1.0 - _smoothstep(0.88, 0.92, uu))
-        cheek_v = _smoothstep(0.50, 0.55, vv) * (1.0 - _smoothstep(0.71, 0.75, vv))
-        cheek_w = cheek_u * cheek_v
-        col = col * (1.0 - cheek_w[..., None]) + cheek_white * cheek_w[..., None]
-
-        # Sleek dark charcoal eye-mask stripe running cleanly from beak through eye
-        mask_u = _smoothstep(0.76, 0.80, uu)
-        mask_v = _smoothstep(0.69, 0.72, vv) * (1.0 - _smoothstep(0.79, 0.82, vv))
-        mask_w = mask_u * mask_v
-        col = col * (1.0 - mask_w[..., None]) + charcoal * mask_w[..., None]
-
-        # Signature dark charcoal mechanical chin/throat bib (under beak down upper chest)
-        bib_u = _smoothstep(0.76, 0.82, uu)
-        bib_v = 1.0 - _smoothstep(0.52, 0.58, vv)
-        bib_w = bib_u * bib_v
-        col = col * (1.0 - bib_w[..., None]) + charcoal * bib_w[..., None]
-
-        # Dark mechanical under-neck joint band (subtle mecha accent)
-        metal = np.where((bib_w > 0.5) | (mask_w > 0.5), 0.74, np.where(dorsal_w > 0.5, 0.34, 0.28))
-        rough = np.where((bib_w > 0.5) | (mask_w > 0.5), 0.30, np.where(dorsal_w > 0.5, 0.40, 0.30))
+        metal = np.where(dorsal_w > 0.5, 0.34, 0.28)
+        rough = np.where(dorsal_w > 0.5, 0.40, 0.30)
 
     # --- Crisp Aerospace Mecha Panel Grooves (ONLY thin 1.5px clean recessed seams, ZERO cardboard noise!) ---
     seams = np.zeros((size, size), dtype=np.float32)
@@ -351,12 +331,9 @@ def _species_profile(bird_id: str, perched: bool) -> dict:
             (0.36, 0.34, -0.13, 0.26),
             (0.46, 0.40, 0.02, 0.21),  # tucked strong raptor neck
             (0.54, 0.48, 0.14, 0.20),  # rear cranium
-            (0.64, 0.49, 0.19, 0.185), # crown
-            (0.76, 0.43, 0.20, 0.135), # fierce brow / eye
-            (0.84, 0.35, 0.22, 0.078), # beak root
+            (0.66, 0.44, 0.17, 0.146),
         ]
-        beak = (0.83, 0.285, 0.28, -0.105, 0.066)
-        eye = (0.140, 0.72, 0.345, 0.036)
+        head = (0.64, 0.335, 1.07)
         leg_h, hip_x, leg_s = 0.74, 0.15, 1.12
     elif bird_id == "swallow":
         scale = 1.05
@@ -369,16 +346,12 @@ def _species_profile(bird_id: str, perched: bool) -> dict:
             (0.42, 0.26, -0.09, 0.20),
             (0.52, 0.31, 0.02, 0.165),
             (0.62, 0.35, 0.10, 0.155),
-            (0.72, 0.34, 0.13, 0.142),
-            (0.82, 0.29, 0.14, 0.102),
-            (0.89, 0.24, 0.15, 0.058),
+            (0.72, 0.31, 0.12, 0.115),
         ]
-        beak = (0.88, 0.195, 0.23, -0.028, 0.050)
-        eye = (0.114, 0.78, 0.235, 0.030)
+        head = (0.695, 0.227, 0.84)
         leg_h, hip_x, leg_s = 0.58, 0.11, 0.80
     else:
         scale = 1.04
-        # BS-01 Sparrow/Falcon: plump compact tucked neck & level alert head looking straight ahead!
         stations = [
             (-0.80, 0.01, -0.05, 0.06),
             (-0.58, 0.10, -0.11, 0.16),
@@ -386,22 +359,18 @@ def _species_profile(bird_id: str, perched: bool) -> dict:
             (-0.04, 0.25, -0.27, 0.30),
             (0.18, 0.28, -0.258, 0.30),
             (0.34, 0.32, -0.17, 0.26),
-            (0.44, 0.38, -0.035, 0.218),   # compact tucked sparrow neck
-            (0.52, 0.45, 0.13, 0.192),  # rear cranium
-            (0.62, 0.46, 0.18, 0.180),  # flat-arched crown peak
-            (0.73, 0.40, 0.19, 0.132),  # brow / eye
-            (0.80, 0.33, 0.21, 0.072),  # beak root
+            (0.44, 0.38, -0.035, 0.218),
+            (0.52, 0.45, 0.13, 0.192),
+            (0.63, 0.40, 0.15, 0.142),
         ]
-        beak = (0.79, 0.270, 0.22, -0.094, 0.056)
-        eye = (0.134, 0.69, 0.325, 0.044)
+        head = (0.61, 0.315, 1.0)
         leg_h, hip_x, leg_s = 0.64, 0.135, 0.96
 
     tilt = math.radians(16.0 if perched else 0.0)
     return {
         "scale": scale,
         "stations": stations,
-        "beak": beak,
-        "eye": eye,
+        "head": head,
         "leg_h": leg_h,
         "hip_x": hip_x,
         "leg_s": leg_s,
@@ -492,135 +461,356 @@ def _build_unified_bird_body(bird_id: str, cfg: dict, body_mat: bpy.types.Materi
     return obj
 
 
-def _build_beak_and_optics(
-    bird_id: str,
-    cfg: dict,
-    beak_mat: bpy.types.Material,
-    frame_mat: bpy.types.Material,
-    glass_mat: bpy.types.Material,
-    eye_mat: bpy.types.Material,
-) -> list[bpy.types.Object]:
-    """Build sharp sculpted 2-piece beak + crisp recessed circular camera optic eyes."""
-    objs = []
-    tilt = cfg["tilt"]
-    rot = Matrix.Rotation(tilt, 3, "X")
-    y0, z0, bl, bd, r0 = cfg["beak"]
+def _lens_material(bird_id):
+    """A shaded iris and pupil under a specular surface with a skylight reflection."""
+    y, z = np.meshgrid(np.linspace(-64, 64, 192), np.linspace(-64, 64, 192))
+    r = np.hypot(y, z)
+    angle = np.arctan2(z, y)
+    rgb = {
+        "falcon": (.12, .45, .56),
+        "eagle": (.89, .50, .12),
+        "swallow": (.18, .37, .57),
+    }[bird_id]
+    pupil = {"falcon": 20, "eagle": 16, "swallow": 22}[bird_id]
+    iris = _smoothstep(pupil - 1, pupil + 1, r) * (1 - _smoothstep(27, 32, r))
+    fibres = .87 + .1 * np.cos(63 * angle + r * .2) + .08 * np.sin(112 * angle)
+    iris *= fibres * (.29 + .65 * _smoothstep(-12, 21, -z))
+    light = np.exp(-((y - 9) / 5) ** 2 - ((z - 6) / 3.8) ** 2)
+    glint = np.exp(-((y + 4) / 18) ** 4 - ((z - 11 + .33 * y) / 2.2) ** 2)
+    image = np.ones((*r.shape, 4))
+    image[..., :3] = (.006, .012, .025) + iris[..., None] * rgb
+    image[..., :3] += (1.9 * light + .37 * glint)[..., None] * (.85, .96, 1.)
+    mat = _make_simple_mat("optic", (.01, .016, .024, 1.), .08, .18)
+    tree = mat.node_tree
+    surface = tree.nodes.get("Principled BSDF")
+    tex = tree.nodes.new("ShaderNodeTexImage")
+    tex.image = _pack_np_image("iris", image)
+    tree.links.new(tex.outputs["Color"], surface.inputs["Base Color"])
+    tree.links.new(tex.outputs["Color"], surface.inputs["Emission Color"])
+    surface.inputs["Emission Strength"].default_value = .43
+    return mat
 
-    # Upper mandible (sleek closed aerodynamic cone)
-    bm_u = bmesh.new()
-    if bird_id == "eagle":
-        u_rings = [
-            (Vector((0.0, y0 - 0.02, z0 + 0.008)), r0, r0 * 0.80),
-            (Vector((0.0, y0 + bl * 0.45, z0 + 0.002)), r0 * 0.74, r0 * 0.68),
-            (Vector((0.0, y0 + bl * 0.80, z0 - 0.036)), r0 * 0.36, r0 * 0.44),
-            (Vector((0.0, y0 + bl, z0 + bd)), 0.004, 0.006),
+
+def _smooth_sections(sections, samples=4):
+    """Uniform cubic B-spline through a table of cross-section controls."""
+    rows = np.asarray([sections[0], *sections, sections[-1]], dtype=float)
+    out = []
+    for a, b, c, d in zip(rows, rows[1:], rows[2:], rows[3:]):
+        for i in range(samples):
+            t = i / samples
+            out.append(((1-t)**3*a + (4-6*t*t+3*t**3)*b + (1+3*t+3*t*t-3*t**3)*c + t**3*d)/6)
+    out.append(rows[-1])
+    return np.asarray(out)
+
+
+def _plating():
+    """One side-projected finish shared by the crown, cheek and brow plates."""
+    y, z = np.meshgrid(np.linspace(-240, 240, 384), np.linspace(-240, 240, 384))
+    rng = np.random.default_rng(37)
+    grain = rng.normal(0, .016, y.shape) + rng.normal(0, .008, (len(z), 1))
+    forward = y + .66*z - 190
+    rear = y - .42*z + 87
+    gap = np.minimum(abs(forward), abs(rear))
+    cut = np.exp(-(gap / 1.25)**2) * _smoothstep(42, 65, z)
+    for py, pz in ((129, 74), (96, 117), (-40, 84), (-52, 52), (-32, -54), (121, -67)):
+        r = np.hypot(y-py, z-pz)
+        cut += .87*np.exp(-((r-3.3)/1.15)**2) + .7*np.exp(-(r/1.9)**2)
+    tint = .89 + grain - .68*cut + .09*np.exp(-((gap-2.5)/1.25)**2)
+    color = np.ones((*y.shape, 4))
+    color[..., :3] = tint[..., None]
+    return _make_pbr_from_maps("satin", color, .41+grain, np.full_like(y, .38), .6+grain-.37*cut)
+
+
+def _bake_head_shading(bm, layer):
+    """Bake short-range occlusion between overlapping plates into vertex colours."""
+    tree = BVHTree.FromBMesh(bm)
+    rays = []
+    for i in range(24):
+        angle, z = i*2.39996, (i+.5)/24
+        r = math.sqrt(1-z*z)
+        rays.append(Vector((r*math.cos(angle), r*math.sin(angle), z)))
+    for v in bm.verts:
+        normal = v.normal
+        orient = normal.to_track_quat("Z", "Y")
+        origin = v.co + .0004*normal
+        shadow = 0.
+        for ray in rays:
+            distance = tree.ray_cast(origin, orient @ ray, .048)[3]
+            if distance is not None:
+                shadow += (1-distance/.048)**2
+        value = (1 - .86*shadow/len(rays))**2
+        v[layer] = (*[c*value for c in v[layer][:3]], 1.)
+
+
+def _build_head(bird_id, cfg, beak_mat):
+    """Loft the cranium, eyelids and closed bill in a level head frame (mm)."""
+    cy, cz, size = cfg["head"]
+    center = Matrix.Rotation(cfg["tilt"], 3, "X") @ Vector((0, cy, cz))
+    rot = Matrix.Rotation(math.radians(-2 if cfg["tilt"] else -8), 3, "X")
+    # Skull: forward, crown, chin, half breadth. Bill: forward, seam height,
+    # half breadth, upper and lower depths, downward turn of the cutting edge.
+    if bird_id == "falcon":
+        skull = [
+            (-226, 33, -57, 45), (-163, 133, -178, 167), (-71, 162, -208, 196),
+            (24, 156, -180, 190), (109, 132, -136, 161), (166, 92, -96, 119),
+            (197, 49, -64, 82), (208, 9, -40, 43),
         ]
+        bill = [
+            (117, -27, 98, 75, 49, 0), (174, -27, 97, 89, 48, 0),
+            (213, -29, 81, 89, 42, 3), (247, -33, 64, 73, 34, 10),
+            (266, -36, 47, 57, 24, 26), (277, -46, 30, 41, 10, 45),
+            (283, -62, 18, 26, 5, 66), (284, -83, 9, 14, 2, 88),
+            (280, -103, 1, 2, 1, 105),
+        ]
+        cap, cheek, brow = (.077, .062, .058), (.63, .66, .65), (.19, .155, .12)
+        eye_y, eye_z, cant = 89, 26, .20
+    elif bird_id == "eagle":
+        skull = [
+            (-241, 52, -85, 60), (-156, 134, -188, 175), (-62, 154, -205, 198),
+            (26, 145, -175, 193), (111, 126, -141, 165), (162, 103, -110, 134),
+            (198, 55, -67, 86), (203, 12, -42, 50),
+        ]
+        bill = [
+            (99, -29, 106, 70, 54, 0), (152, -25, 110, 93, 56, 0),
+            (219, -23, 103, 103, 49, 2), (268, -23, 79, 97, 42, 9),
+            (303, -30, 56, 79, 30, 24), (325, -51, 38, 56, 13, 49),
+            (332, -83, 22, 35, 6, 76), (325, -109, 10, 18, 3, 93),
+            (319, -126, 1, 2, 1, 118),
+        ]
+        cap, cheek, brow = (.74, .71, .61), (.60, .56, .48), (.84, .81, .72)
+        eye_y, eye_z, cant = 90, 28, .29
     else:
-        u_rings = [
-            (Vector((0.0, y0 - 0.02, z0 + 0.004)), r0, r0 * 0.72),
-            (Vector((0.0, y0 + bl * 0.52, z0 - 0.004)), r0 * 0.54, r0 * 0.42),
-            (Vector((0.0, y0 + bl, z0 + bd)), 0.004, 0.004),
+        skull = [
+            (-242, 18, -54, 34), (-169, 110, -136, 141), (-79, 147, -163, 185),
+            (28, 152, -161, 188), (120, 111, -126, 155), (169, 67, -83, 114),
+            (196, 21, -52, 79), (200, 3, -26, 51),
         ]
-    rv_list = []
-    for c, rx, rz in u_rings:
-        rv = []
-        for j in range(16):
-            a = (j / 16.0) * math.tau
-            rv.append(bm_u.verts.new(rot @ (c + Vector((math.cos(a) * rx, 0.0, math.sin(a) * rz)))))
-        rv_list.append(rv)
-    for i in range(len(rv_list) - 1):
-        for j in range(16):
-            jn = (j + 1) % 16
-            bm_u.faces.new((rv_list[i][j], rv_list[i + 1][j], rv_list[i + 1][jn], rv_list[i][jn]))
-    bm_u.faces.new(list(reversed(rv_list[0])))
-    bm_u.faces.new(rv_list[-1])
-    mesh_u = bpy.data.meshes.new(f"{bird_id}_beak_u")
-    bm_u.normal_update()
-    bm_u.to_mesh(mesh_u)
-    bm_u.free()
-    beak_u = bpy.data.objects.new(f"{bird_id}_beak_u", mesh_u)
-    bpy.context.collection.objects.link(beak_u)
-    beak_u.data.materials.append(beak_mat)
-    for p in beak_u.data.polygons:
-        p.use_smooth = True
-    _apply_subsurf(beak_u, levels=1)
-    objs.append(beak_u)
+        bill = [
+            (77, -33, 115, 41, 28, 0), (134, -30, 133, 50, 36, 0),
+            (180, -26, 111, 52, 34, 0), (223, -24, 77, 41, 24, 2),
+            (266, -27, 40, 24, 15, 6), (309, -36, 4, 4, 3, 12),
+        ]
+        cap, cheek, brow = (.023, .047, .105), (.41, .086, .037), (.055, .125, .21)
+        eye_y, eye_z, cant = 84, 14, .075
 
-    # Lower mandible
-    bm_l = bmesh.new()
-    l_rings = [
-        (Vector((0.0, y0 - 0.02, z0 - 0.022)), r0 * 0.82, r0 * 0.44),
-        (Vector((0.0, y0 + bl * 0.48, z0 - 0.024)), r0 * 0.44, r0 * 0.28),
-        (Vector((0.0, y0 + bl * 0.82, z0 + bd * 0.82 - 0.012)), 0.004, 0.004),
-    ]
-    rv_list = []
-    for c, rx, rz in l_rings:
-        rv = []
-        for j in range(14):
-            a = (j / 14.0) * math.tau
-            rv.append(bm_l.verts.new(rot @ (c + Vector((math.cos(a) * rx, 0.0, math.sin(a) * rz)))))
-        rv_list.append(rv)
-    for i in range(len(rv_list) - 1):
-        for j in range(14):
-            jn = (j + 1) % 14
-            bm_l.faces.new((rv_list[i][j], rv_list[i + 1][j], rv_list[i + 1][jn], rv_list[i][jn]))
-    bm_l.faces.new(list(reversed(rv_list[0])))
-    bm_l.faces.new(rv_list[-1])
-    mesh_l = bpy.data.meshes.new(f"{bird_id}_beak_l")
-    bm_l.normal_update()
-    bm_l.to_mesh(mesh_l)
-    bm_l.free()
-    beak_l = bpy.data.objects.new(f"{bird_id}_beak_l", mesh_l)
-    bpy.context.collection.objects.link(beak_l)
-    beak_l.data.materials.append(frame_mat)
-    for p in beak_l.data.polygons:
-        p.use_smooth = True
-    objs.append(beak_l)
+    shell, face, crest = "crown", "cheek", "brow"
+    paint = {shell: cap, face: cheek, crest: brow}
+    satin = _plating()
+    graphite = _make_simple_mat("mask", (.018, .024, .038, 1.), .36, .42)
+    gasket = _make_simple_mat("recess", (.003, .005, .008, 1.), .16, .58)
+    steel = _make_simple_mat("edge", (.16, .195, .21, 1.), .67, .32)
+    ceres = {"falcon": (.52, .28, .044), "eagle": (.77, .39, .043), "swallow": (.045, .058, .09)}
+    cere = _make_simple_mat("cere", (*ceres[bird_id], 1.), .32, .35)
+    lens = _lens_material(bird_id)
+    materials = [satin, graphite, gasket, steel, cere, lens, beak_mat]
+    bm = bmesh.new()
+    uv = {}
+    tints = bm.verts.layers.float_color.new("paint")
 
-    # Recessed Camera Optic Eyes (sitting flush on the side-front of head!)
-    ex, ey, ez, er = cfg["eye"]
+    def loft(rings, material):
+        """Connect equal-sized section rings and close both ends."""
+        prev = None
+        for i, points in enumerate(rings):
+            ring = []
+            for j, (x, y, z) in enumerate(points):
+                v = bm.verts.new(center + rot @ (Vector((x, y, z)) * (size * .001)))
+                mat = material(i, j) if callable(material) else material
+                tint = paint.get(mat, (1., 1., 1.))
+                if mat == beak_mat:
+                    shade = 1. - .66 * (i / (len(rings)-1))**3
+                    tint = (shade, shade, shade)
+                v[tints] = (*tint, 1.)
+                if mat == lens:
+                    uv[v] = (.5 + (y-eye_y)/128, .5 + (z-eye_z)/128)
+                else:
+                    uv[v] = (.5 + y/480, .5 + z/480)
+                ring.append(v)
+            for j in range(len(ring)) if prev else ():
+                f = bm.faces.new((prev[j-1], prev[j], ring[j], ring[j-1]))
+                mat = material(i, j) if callable(material) else material
+                f.material_index = materials.index(satin if mat in paint else mat)
+            if prev is None:
+                first = ring
+            prev = ring
+        for ring, i in ((first, 0), (prev, len(rings)-1)):
+            mat = material(i, 0) if callable(material) else material
+            bm.faces.new(ring).material_index = materials.index(satin if mat in paint else mat)
+
+    profile = _smooth_sections(skull, 8)
+
+    def hollow(y, z):
+        return 10 * math.exp(-((y-eye_y)/52)**2 - ((z-eye_z)/41)**2)
+
+    def side_x(y, z):
+        top, bottom, width = (np.interp(y, profile[:, 0], c) for c in profile.T[1:])
+        h = (2*z - top - bottom) / (top - bottom)
+        return width * math.sqrt(max(.001, 1 - h*h)) - hollow(y, z)
+
+    sections = []
+    for y, top, bottom, width in profile:
+        ring = []
+        for j in range(64):
+            theta = math.tau*j/64
+            z = .5 * (top + bottom + (top-bottom)*math.sin(theta))
+            x = math.cos(theta)*width
+            ring.append((x - math.copysign(hollow(y, z), x), y, z))
+        sections.append(ring)
+    loft(sections, lambda i, j: face if 35 <= j <= 62 else shell)
+
+    # Both mandibles share the same curved seam, even around the hook.
+    mandible = _smooth_sections(bill, 5)
+
+    def bill_point(row, angle):
+        y, z, w, upper, lower, pitch = row
+        a = math.radians(pitch)
+        h = math.sin(angle) * (upper if angle >= 0 else lower)
+        return w*math.cos(angle), y + h*math.sin(a), z + h*math.cos(a)
+
+    sections = []
+    for row in mandible:
+        y, z, w = row[:3]
+        gap = min(2, .06*w)
+        ring = [bill_point(row, math.pi*j/20) for j in range(21)]
+        ring.append((-.93*w, y, z-gap))
+        ring.extend((.93*x, py, pz-2*gap) for x, py, pz in (
+            bill_point(row, -math.pi*j/12) for j in range(12, -1, -1)))
+        ring.append((.93*w, y, z-gap))
+        sections.append(ring)
+
+    def beak_colour(i, j):
+        if j in (0, 21, 22, 35):
+            return gasket
+        if j > 22:
+            return beak_mat if bird_id == "eagle" else graphite
+        if i < 12:
+            return cere
+        return beak_mat
+
+    loft(sections, beak_colour)
+
+    # Fit thin, beveled plates directly to the skull. The section table gives
+    # forward location, upper edge, lower edge and stand-off from the surface.
+    def plate(side, material, controls, crown=3):
+        rings = []
+        for y, top, bottom, offset in _smooth_sections(controls):
+            ring = []
+            for t, bevel in ((0, -1.5), (.055, 0), (.21, .72), (.48, 1), (.8, .7),
+                              (.965, 0), (1, -1.5), (.96, -3), (.04, -3)):
+                z = bottom + t * (top-bottom)
+                depth = offset + (bevel*crown if bevel >= 0 else bevel)
+                ring.append((side * (side_x(y, z) + depth), y, z))
+            rings.append(ring)
+        loft(rings, material)
+
+    def scute(side, base, controls):
+        """Wrap a tapered plate around the head, including the crown and jaw."""
+        rings = []
+        for y, lo, hi, offset in _smooth_sections(controls):
+            top, bottom, radius = (np.interp(y, profile[:, 0], c) for c in profile.T[1:])
+            ring = []
+            for t, bevel in ((0, -3), (.045, 0), (.22, 1), (.52, 2), (.82, 1), (.955, 0),
+                             (1, -3), (.96, -8), (.53, -8), (.04, -8)):
+                a = math.radians(lo + (hi-lo)*t)
+                h = offset + bevel
+                x = math.cos(a) * (radius+h)
+                z = .5*(top+bottom) + math.sin(a)*(.5*(top-bottom)+h)
+                ring.append((side*x, y, z))
+            rings.append(ring)
+        loft(rings, lambda i, j: graphite if j in (0, 7) else base)
+
     for side in (-1, 1):
-        loc = rot @ Vector((side * ex, ey, ez))
-        yaw = math.radians(side * -62.0)
-        out_n = (rot @ Euler((0.0, 0.0, yaw), "XYZ").to_matrix()) @ Vector((0.0, 1.0, 0.0))
+        # Stagger thin, swept-back crown plates and continue them into the nape.
+        for i in range(3):
+            d = 16*i
+            end = 124 - 27*i
+            scute(side, shell if i != 1 else crest, [
+                (-189+9*i, 18+d, 21+d, 9), (-146, 20+d, 42+d, 15),
+                (-47, 35+d, 54+d, 9), (end-36, 44+d, 60+d, 5),
+                (end, 50+d, 53+d, -5),
+            ])
+        scute(side, shell, [(-185, -7, -5, 5), (-134, -1, 24, 13), (-42, 10, 37, 7),
+                             (21, 15, 24, 3), (50, 18, 19, -2)])
+        for i in range(3):
+            d = 14*i
+            scute(side, face, [
+                (-126+i*10, -34-d, -32-d, 10), (-74, -35-d, -18-d, 16),
+                (17, -21-d, -7-d, 9), (103, -27-d, -9-d, 6),
+                (160-i*10, -23-d, -20-d, -4),
+            ])
 
-        bpy.ops.mesh.primitive_cylinder_add(vertices=20, radius=er * 1.18, depth=0.028, location=loc)
-        bezel = bpy.context.active_object
-        bezel.rotation_euler = Euler((math.radians(90) + tilt, 0.0, yaw), "XYZ")
-        bezel.data.materials.append(frame_mat)
-        for p in bezel.data.polygons:
-            p.use_smooth = True
-        objs.append(bezel)
+        # Paired inset nostrils follow the bill surface, including its taper.
+        for mat, radius, height in ((steel, 1., 1.8), (gasket, .74, 2.8)):
+            rings = []
+            for i in range(17):
+                u = (i-8)/8
+                center_index = 12 if bird_id == "swallow" else 9
+                section = [np.interp(center_index + 1.5*radius*u, np.arange(len(c)), c) for c in mandible.T]
+                spread = radius * .14 * math.sqrt(1.001-u*u)
+                ring = []
+                for j in range(10):
+                    a = math.tau*j/10
+                    x, py, pz = bill_point(section, .50 - .10*u + spread*math.cos(a))
+                    ring.append((side * (x + height + .9*math.sin(a)), py, pz))
+                rings.append(ring)
+            loft(rings, mat)
 
-        bpy.ops.mesh.primitive_cylinder_add(vertices=18, radius=er * 0.92, depth=0.008, location=loc + out_n * 0.013)
-        lens = bpy.context.active_object
-        lens.rotation_euler = Euler((math.radians(90) + tilt, 0.0, yaw), "XYZ")
-        lens.data.materials.append(glass_mat)
-        objs.append(lens)
+        # Sweep the cheeks back into the neck, with species-specific markings.
+        if bird_id == "falcon":
+            plate(side, face, [(-137, -62, -65, 3), (-70, 4, -106, 8), (12, -4, -118, 6),
+                               (66, -21, -65, 3), (101, -22, -25, 2)])
+            plate(side, graphite, [(1, -140, -142, 15), (31, -70, -136, 17),
+                                   (61, 9, -102, 16), (98, 7, -47, 13), (120, -7, -20, 9)])
+        elif bird_id == "swallow":
+            plate(side, graphite, [(-137, -8, -13, 3), (-40, 35, -62, 7),
+                                   (95, 16, -43, 6), (157, -12, -21, 3)])
+            plate(side, steel, [(-158, -58, -64, 10), (-58, -39, -62, 11),
+                                (31, -32, -42, 9), (71, -25, -28, 7)])
 
-        bpy.ops.mesh.primitive_torus_add(
-            major_segments=24,
-            minor_segments=10,
-            major_radius=er * 0.61,
-            minor_radius=er * 0.078,
-            location=loc + out_n * 0.017,
-        )
-        iris = bpy.context.active_object
-        iris.rotation_euler = Euler((math.radians(90) + tilt, 0.0, yaw), "XYZ")
-        iris.data.materials.append(eye_mat)
-        objs.append(iris)
-        # Polished convex glass over a dark recessed optic.
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=12,
-            radius=er*.53, location=loc + out_n*.018)
-        dome = bpy.context.active_object
-        dome.rotation_euler = iris.rotation_euler
-        dome.scale.z = .54
-        dome.data.materials.append(glass_mat)
-        for face in dome.data.polygons:
-            face.use_smooth = True
-        objs.append(dome)
+        def orbit(material, sections, bulge):
+            plate(side, material, [(eye_y+y, eye_z+top-cant*y, eye_z+bottom-cant*y, offset)
+                                   for y, top, bottom, offset in sections], bulge)
 
-    return objs
+        orbit(graphite, [(-202, -3, -6, 4), (-102, 12, -41, 7), (-34, 29, -53, 11),
+                         (18, 26, -46, 12), (59, 18, -34, 8), (95, 5, -8, -3)], 4)
+        orbit(gasket, [(-78, 4, 1, 11), (-39, 24, -34, 17), (0, 25, -45, 18),
+                       (46, 19, -27, 15), (64, 10, -1, 12)], 5)
+        orbit(lens, [(-44, 4, 1, 19), (-27, 17, -23, 22), (-5, 21, -36, 24),
+                     (22, 18, -25, 23), (43, 8, 0, 19)], 7)
+        # The brow is the overhanging edge of the crown. Fade the outer
+        # surface into the forehead and leave a shadow line above the lens.
+        rings = []
+        for y, edge, rise, depth in _smooth_sections([
+            (-158, -19, .03, 3), (-93, -10, .68, 9), (25, 12, .76, 17),
+            (89, 18, .84, 32), (126, 16, .78, 24), (160, 9, .65, 14), (185, 8, .09, 1)
+        ]):
+            low = eye_z + edge + cant * (eye_y-y)
+            high = np.interp(y, profile[:, 0], profile[:, 1])
+            ring = []
+            for t, w in ((0, .82), (.04, 1), (.16, 1), (.39, .69), (.74, .35), (.96, .19),
+                         (1, .06), (.94, -.27), (.48, -.16), (.05, -.21)):
+                z = low + t*rise*(high-low)
+                ring.append((side*(side_x(y, z) + w*depth), y, z))
+            rings.append(ring)
+        loft(rings, lambda i, j: graphite if j in (0, 1) else crest)
+
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    bm.normal_update()
+    _bake_head_shading(bm, tints)
+    layer = bm.loops.layers.uv.verify()
+    for f in bm.faces:
+        f.smooth = True
+        for loop in f.loops:
+            loop[layer].uv = uv[loop.vert]
+    mesh = bpy.data.meshes.new(f"{bird_id}_head")
+    bm.normal_update()
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new(mesh.name, mesh)
+    bpy.context.collection.objects.link(obj)
+    for mat in materials:
+        mesh.materials.append(mat)
+    return obj
+
 
 
 def _make_cylinder_between(
@@ -701,7 +891,7 @@ def _build_mantle(bird_id, cfg, frame_mat):
 
     bm = bmesh.new()
     uvmap = {}
-    shift = cfg["eye"][1] - .69
+    shift = cfg["head"][0] - .61
 
     # Arc zero faces the side, positive angles point towards the crown.
     def plate_point(t, w, ridge):
@@ -737,12 +927,10 @@ def _build_mantle(bird_id, cfg, frame_mat):
         layer(.34, .045, .47, 1.56, 4, .07, 2, .022)
         layer(.45+shift, .215, -.06, 1.55, 6, .04, 0, .023)
         layer(.56+shift, .37+shift, .24, 1.54, 4, .035, 0, .028)
-        layer(.684+shift, .48+shift, .61, 1.57, 4, -.05, 0, .031)
         layer(.31, .052, -1.56, -.24, 4, -.05, 1, .016)
         layer(.412+shift, .19, -1.56, -.14, 4, -.035, 1, .027)
         layer(.525+shift, .322+shift, -1.5, .14, 5, -.12, 2, .027)
-        layer(.625+shift, .427+shift, -1.28, -.03, 4, -.04, 1 if bird_id != "eagle" else 0, .032)
-        layer(.706+shift, .549+shift, -1.03, -.25, 2, .035, 1 if bird_id != "swallow" else 2, .027)
+        layer(.60+shift, .427+shift, -1.28, -.03, 5, -.04, 1 if bird_id != "eagle" else 0, .021)
 
     bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
     mesh = bpy.data.meshes.new(f"{bird_id}_mantle")
@@ -1151,34 +1339,29 @@ def export_bird(bird_id: str, perched: bool):
     wing_mat = make_wing_pbr_material(bird_id, size=512)
     frame_mat = _make_simple_mat("frame", (0.10, 0.11, 0.14, 1.0), metallic=0.84, roughness=0.34)
     chrome_mat = _make_simple_mat("chrome", (0.78, 0.82, 0.88, 1.0), metallic=0.95, roughness=0.16)
-    glass_mat = _make_simple_mat("glass", (0.01, 0.02, 0.03, 1.0), metallic=0.05, roughness=0.04)
 
     if bird_id == "eagle":
-        beak_mat = _make_simple_mat("beak", (0.90, 0.66, 0.16, 1.0), metallic=0.55, roughness=0.22)
-        eye_mat = _make_simple_mat("eye", (1.0, 0.76, 0.16, 1.0), 0.0, 0.10, (1.0, 0.76, 0.16, 1.0), 6.0)
+        beak_mat = _make_simple_mat("beak", (0.88, 0.43, 0.045, 1.0), metallic=0.31, roughness=0.32)
         led_mat = _make_simple_mat("led", (1.0, 0.74, 0.18, 1.0), 0.0, 0.12, (1.0, 0.74, 0.18, 1.0), 5.0)
         thigh_mat = _make_simple_mat("thigh", (0.16, 0.14, 0.14, 1.0), metallic=0.45, roughness=0.35)
         claw_mat = beak_mat
     elif bird_id == "swallow":
         beak_mat = _make_simple_mat("beak", (0.14, 0.16, 0.22, 1.0), metallic=0.78, roughness=0.22)
-        eye_mat = _make_simple_mat("eye", (0.18, 0.94, 1.0, 1.0), 0.0, 0.10, (0.18, 0.94, 1.0, 1.0), 6.5)
         led_mat = _make_simple_mat("led", (0.20, 0.95, 1.0, 1.0), 0.0, 0.12, (0.20, 0.95, 1.0, 1.0), 5.5)
         thigh_mat = _make_simple_mat("thigh", (0.86, 0.90, 0.94, 1.0), metallic=0.28, roughness=0.30)
         claw_mat = frame_mat
     else:
-        beak_mat = _make_simple_mat("beak", (0.16, 0.19, 0.24, 1.0), metallic=0.76, roughness=0.22)
-        eye_mat = _make_simple_mat("eye", (0.16, 0.92, 1.0, 1.0), 0.0, 0.10, (0.16, 0.92, 1.0, 1.0), 6.5)
+        beak_mat = _make_simple_mat("beak", (0.048, 0.062, 0.082, 1.0), metallic=0.54, roughness=0.32)
         led_mat = _make_simple_mat("led", (0.18, 0.94, 1.0, 1.0), 0.0, 0.12, (0.18, 0.94, 1.0, 1.0), 5.5)
         thigh_mat = _make_simple_mat("thigh", (0.82, 0.85, 0.89, 1.0), metallic=0.30, roughness=0.30)
         claw_mat = frame_mat
 
-    for material in (eye_mat, led_mat):
-        material.node_tree.nodes.get("Principled BSDF").inputs["Emission Strength"].default_value *= 0.5
+    led_mat.node_tree.nodes.get("Principled BSDF").inputs["Emission Strength"].default_value *= 0.5
 
     body = _build_unified_bird_body(bird_id, cfg, body_mat)
-    head_parts = _build_beak_and_optics(bird_id, cfg, beak_mat, frame_mat, glass_mat, eye_mat)
+    head = _build_head(bird_id, cfg, beak_mat)
     tail = _build_tail(bird_id, cfg, wing_mat)
-    all_body = [body, _build_mantle(bird_id, cfg, frame_mat)] + head_parts + tail
+    all_body = [body, head, _build_mantle(bird_id, cfg, frame_mat)] + tail
 
     if perched:
         wings = _build_sleek_folded_wings(bird_id, cfg, wing_mat, led_mat, frame_mat)
@@ -1196,6 +1379,9 @@ def export_bird(bird_id: str, perched: bool):
     bpy.ops.export_scene.gltf(
         filepath=out_path,
         export_format="GLB",
+        export_vertex_color="NAME",
+        export_vertex_color_name="paint",
+        export_all_vertex_colors=False,
         export_animations=False,
         export_yup=True,
     )
