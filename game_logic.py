@@ -446,6 +446,7 @@ class FlightState:
     total_casualties: int = 0
     turbulence_shake: float = 0.0
     is_boosting: bool = False
+    unpowered_seconds: float = 0.0
     game_over: bool = False
     game_over_reason: str = ""
 
@@ -456,11 +457,8 @@ def compute_energy_drain_rate(
     is_boosting: bool,
 ) -> float:
     """Return battery drain per second (Wh/s)."""
-    base_drain = 3.4 * bird.energy_efficiency * bomb_load.energy_multiplier
-    if is_boosting:
-        boost_drain = 14.5 * bird.energy_efficiency * bomb_load.energy_multiplier
-        return base_drain + boost_drain
-    return base_drain
+    # The flight computer idles while gliding. Only thrust draws motor power.
+    return (26.0 if is_boosting else 0.8) * bird.energy_efficiency * bomb_load.energy_multiplier
 
 
 def altitude_multiplier(altitude_m: float) -> float:
@@ -681,20 +679,21 @@ def step_elytra_physics(
         return
 
     dt = min(dt, 0.05)
-    state.is_boosting = is_boosting
-
-    # Battery drain & forced game over at 0
     drain = compute_energy_drain_rate(bird, bomb_load, is_boosting)
+    powered_dt = min(dt, state.battery / drain)
     state.battery = max(0.0, state.battery - drain * dt)
-    if state.battery <= 0.0:
-        state.battery = 0.0
-        state.game_over = True
-        state.game_over_reason = "バッテリー切れ (BATTERY DEPLETED)"
-        return
+    state.is_boosting = is_boosting and state.battery > 0.0
+    state.unpowered_seconds += dt - powered_dt
 
-    # Mouse steering (Elytra feel)
+    # A released stick trims for a shallow glide. A pull-up trades the speed
+    # gained in a dive or boost for altitude until the bird reaches cruise.
     state.heading_deg = (state.heading_deg + steer_yaw_rate * bird.turn_rate * dt) % 360.0
     target_pitch = state.pitch_deg + steer_pitch_rate * bird.turn_rate * 0.78 * dt
+    if not state.is_boosting:
+        if steer_pitch_rate == 0.0:
+            target_pitch += (-1.2 - target_pitch) * (1.0 - math.exp(-1.25 * dt))
+        climb_limit = max(0.0, state.speed - bird.base_speed) * 1.6
+        target_pitch = min(target_pitch, climb_limit)
     state.pitch_deg = max(-72.0, min(68.0, target_pitch))
 
     # Roll banks naturally with yaw input
@@ -708,32 +707,27 @@ def step_elytra_physics(
     pitch_rad = math.radians(state.pitch_deg)
     heading_rad = math.radians(state.heading_deg)
 
-    # Elytra gravity dive acceleration & climb bleed
-    gravity_accel = 28.0
-    state.speed += -math.sin(pitch_rad) * gravity_accel * dt
-
-    # Click boost
+    # Use average airspeed through the dive/pull-up so repeated pitch changes
+    # cannot create energy. Do not restore lost airspeed with free thrust.
+    entry_speed = state.speed
+    state.speed -= math.sin(pitch_rad) * 28.0 * dt
     if is_boosting:
-        state.speed += bird.boost_accel * dt
+        state.speed += bird.boost_accel * powered_dt
 
     # Drag & bomb/battery mass effect
     drag_coeff = 0.22 + battery_cap.weight_drag + (bomb_load.mass_sink_penalty * 0.015)
-    state.speed -= (state.speed - bird.base_speed) * drag_coeff * dt
+    state.speed -= max(0.0, state.speed - bird.base_speed) * drag_coeff * dt
     state.speed = max(bird.min_speed, min(bird.max_speed, state.speed))
-
-    # Gentle nose-drop stall prevention when climbing too slowly
-    if state.speed < bird.min_speed + 4.0 and state.pitch_deg > 10.0:
-        state.pitch_deg -= 22.0 * dt
 
     # Forward movement vector in Panda3D coordinates (Y forward, X right, Z up)
     cos_p = math.cos(pitch_rad)
     vx = -math.sin(heading_rad) * cos_p * state.speed
     vy = math.cos(heading_rad) * cos_p * state.speed
-    vz = math.sin(pitch_rad) * state.speed
+    vz = math.sin(pitch_rad) * (entry_speed + state.speed) * 0.5
 
-    # Passive Elytra sink (heavier bomb load sinks slightly faster)
-    glide_sink = 2.1 + bomb_load.mass_sink_penalty * 0.45
-    if is_boosting:
+    # Sink persists with or without power. Banking uses up some lift.
+    glide_sink = (1.5 + bomb_load.mass_sink_penalty * 0.25) / math.cos(math.radians(state.roll_deg))
+    if state.is_boosting:
         glide_sink *= 0.2
     vz -= glide_sink
 

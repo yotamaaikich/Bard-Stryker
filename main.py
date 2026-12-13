@@ -86,6 +86,7 @@ class BirdStrikerApp(ShowBase):
         self.target: PlaneTarget | None = None
         self.wave_index = 0
         self.is_boosting = False
+        self.launch_cursor: tuple[float, float] | None = None
         self.alert_msg = ""
         self.alert_timer = 0.0
         self.transition_t = 0.0
@@ -203,7 +204,7 @@ class BirdStrikerApp(ShowBase):
 
     def _on_left_down(self):
         if self.mode == "FLIGHT":
-            self.is_boosting = True
+            self.is_boosting = self.state.battery > 0.0
         elif self.mode == "IMPACT_SEQUENCE":
             self._finish_impact_sequence()
 
@@ -298,6 +299,10 @@ class BirdStrikerApp(ShowBase):
 
         self.wave_index = 0
         self.pending_result = None
+        self.is_boosting = False
+        self.launch_cursor = None
+        if self.mouseWatcherNode is not None and self.mouseWatcherNode.hasMouse():
+            self.launch_cursor = tuple(self.mouseWatcherNode.getMouse())
         self.state = FlightState(
             pos=[0.0, 0.0, 235.0],
             heading_deg=0.0,
@@ -638,6 +643,12 @@ class BirdStrikerApp(ShowBase):
             m = self.mouseWatcherNode.getMouse()
             mx = float(m.getX())
             mz = float(m.getY())
+            # The launch button sits near the bottom of the window. Its click
+            # position must not steer the bird into a dive on the first frame.
+            if self.launch_cursor is not None:
+                if math.dist(self.launch_cursor, (mx, mz)) < 0.025:
+                    return 0.0, 0.0, (0.0, 0.0)
+                self.launch_cursor = None
         else:
             mx, mz = 0.0, 0.0
 
@@ -780,6 +791,7 @@ class BirdStrikerApp(ShowBase):
             dt=dt,
             weather=self.target.weather,
         )
+        self.is_boosting = self.state.is_boosting
 
         if self.state.game_over:
             self._enter_game_over()

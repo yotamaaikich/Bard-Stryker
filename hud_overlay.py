@@ -197,14 +197,22 @@ class GoggleHUD:
         self.speed.setText(f"{state.speed:.0f}")
         self.speed.setFg(GOLD if state.is_boosting else WHITE)
         self.altitude.setText(f"{state.pos[2]:.0f}")
-        self.alert.setText(alert_msg or ("電力残量低下" if energy < 0.2 else ""))
+        power_alert = "電力残量低下" if energy < 0.2 else ""
+        if energy == 0.0:
+            power_alert = "電力切れ　滑空中"
+        self.alert.setText(alert_msg or power_alert)
         if aimed_part:
             _, power, required = estimate_live_strike_prediction(target, bomb_load, state.speed, aimed_part)
             self.readout.setText(f"{aimed_part.name_jp}    {power:.0f} / {required:.0f}")
         else:
             self.readout.setText(f"旅客機の高度    {target.altitude_m:.0f} m")
-        if state.is_boosting or energy < 0.2:
-            drain = compute_energy_drain_rate(bird, bomb_load, state.is_boosting)
-            self.status.setText(f"消費電力    {drain:.1f} Wh/s")
+        if energy == 0.0:
+            self.status.setText(f"無動力滑空   {state.unpowered_seconds:.1f} 秒      ブースト不可")
+        elif state.is_boosting:
+            drain = compute_energy_drain_rate(bird, bomb_load, True)
+            self.status.setText(f"ブースト残り    約 {state.battery / drain:.1f} 秒")
+        elif energy < 0.2:
+            drain = compute_energy_drain_rate(bird, bomb_load, False)
+            self.status.setText(f"消費電力    {drain:.2f} Wh/s")
         else:
-            self.status.setText("左長押しで加速      右クリックで通過")
+            self.status.setText("左長押しでブースト      右クリックで通過")

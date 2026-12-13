@@ -34,7 +34,7 @@ def test_bomb_load_changes_energy_consumption():
     assert compute_energy_drain_rate(bird, light, True) > compute_energy_drain_rate(bird, light, False)
 
 
-def test_battery_depletion_forces_game_over():
+def test_battery_depletion_keeps_steering_and_disables_boost():
     bird = BIRD_SPECS[0]
     bomb = BOMB_LOAD_SPECS[2]
     cap = BATTERY_CAP_SPECS[0]
@@ -42,8 +42,49 @@ def test_battery_depletion_forces_game_over():
 
     step_elytra_physics(state, bird, bomb, cap, 0.0, 0.0, is_boosting=True, dt=0.05)
     assert state.battery == 0.0
-    assert state.game_over is True
-    assert "バッテリー切れ" in state.game_over_reason
+    assert not state.game_over and not state.is_boosting
+    speed = state.speed
+    for _ in range(200):
+        step_elytra_physics(state, bird, bomb, cap, 0.2, 0.0, is_boosting=True, dt=0.05)
+    assert not state.game_over and not state.is_boosting
+    assert state.battery == 0.0 and state.unpowered_seconds >= 10.0
+    assert state.heading_deg > 0 and state.pos[1] > 0
+    assert state.speed < speed + 10.0
+    assert 6.0 < state.pos[2] < 220.0
+    for _ in range(2400):
+        step_elytra_physics(state, bird, bomb, cap, 0.0, 0.0, False, 0.05)
+    assert state.game_over and "地表" in state.game_over_reason
+
+
+def test_glide_climbs_only_with_airspeed_or_thrust():
+    load, cap = BOMB_LOAD_SPECS[1], BATTERY_CAP_SPECS[1]
+    for bird in BIRD_SPECS:
+        assert compute_energy_drain_rate(bird, load, True) > 25 * compute_energy_drain_rate(bird, load, False)
+        state = FlightState(speed=bird.base_speed, pitch_deg=0)
+        for _ in range(20):
+            step_elytra_physics(state, bird, load, cap, 0, 1, False, 0.05)
+        assert state.pos[2] < 220.0 and state.battery > 128.0
+        for _ in range(20):
+            step_elytra_physics(state, bird, load, cap, 0, 1, True, 0.05)
+        assert state.pos[2] > 220.0 and state.battery < 110.0
+
+        state = FlightState(speed=bird.base_speed, pitch_deg=-30, battery=0)
+        for _ in range(20):
+            step_elytra_physics(state, bird, load, cap, 0, -0.2, False, 0.05)
+        dive_speed = state.speed
+        assert dive_speed > bird.base_speed
+        for _ in range(35):
+            step_elytra_physics(state, bird, load, cap, 0, 1, False, 0.05)
+            if state.pitch_deg >= 0:
+                break
+        assert state.pitch_deg >= 0
+        low = state.pos[2]
+        for _ in range(16):
+            step_elytra_physics(state, bird, load, cap, 0, 1, False, 0.05)
+        assert low < state.pos[2] < 220.0 and state.speed < dive_speed
+        for _ in range(160):
+            step_elytra_physics(state, bird, load, cap, 0, 1, False, 0.05)
+        assert state.pitch_deg < 0.1
 
 
 def test_elytra_dive_and_boost_physics():
@@ -241,6 +282,24 @@ def test_panda3d_offscreen_smoke(tmp_path):
                 break
         assert app.mode == "FLIGHT"
 
+        # A stationary launch click must not steer the first flight frame.
+        class Pointer:
+            def hasMouse(self):
+                return True
+
+            def getMouse(self):
+                from panda3d.core import Point2
+                return Point2(-.49, -.77)
+
+        watcher = app.mouseWatcherNode
+        app.mouseWatcherNode = Pointer()
+        app.launch_cursor = (-.49, -.77)
+        assert app._read_mouse_steer()[:2] == (0.0, 0.0)
+        app.launch_cursor = (-.30, -.40)
+        assert app._read_mouse_steer()[1] < 0.0
+        assert app.launch_cursor is None
+        app.mouseWatcherNode = watcher
+
         # Step a few frames in flight
         app.is_boosting = True
         for _ in range(5):
@@ -251,8 +310,11 @@ def test_panda3d_offscreen_smoke(tmp_path):
         assert app.state.skipped_planes == 1 or app.mode == "GAME_OVER"
 
         if app.mode == "FLIGHT":
-            # Drain battery near zero right before strike -> should NOT game over on continue!
-            app.state.battery = 1.0
+            app.state.battery = 0.0
+            app._on_left_down()
+            app.taskMgr.step()
+            assert app.mode == "FLIGHT" and not app.is_boosting
+            assert "滑空" in app.hud.status.getText()
             app._trigger_strike(hit_precision=1.1, hit_part=HIT_PART_SPECS["WINDSHIELD"])
             assert app.mode == "IMPACT_SEQUENCE"
 

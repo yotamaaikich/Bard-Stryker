@@ -242,13 +242,14 @@ class Interface:
             for i, (key, action) in enumerate(
                 (
                     ("マウス移動", "機体の向きを変える"),
-                    ("左ボタン長押し", "加速する"),
+                    ("左ボタン長押し", "ブーストで加速・上昇"),
+                    ("滑空中の上昇", "降下で得た速度を使う"),
                     ("右クリック", "次の旅客機へ進む"),
                     ("衝突後のクリック", "結果に進む"),
                 )
             ):
-                word(root, self.jp, key, x, 0.409 - i * 0.255, 0.041, STEEL)
-                word(root, self.jp, action, x, 0.315 - i * 0.255, 0.053)
+                word(root, self.jp, key, x, 0.422 - i * 0.215, 0.041, STEEL)
+                word(root, self.jp, action, x, 0.338 - i * 0.215, 0.053)
         else:
             for i, spec in enumerate(BIRD_SPECS):
                 word(root, self.jp, spec.name_jp, x, 0.386 - i * 0.34, 0.049, STEEL)
@@ -259,6 +260,7 @@ class Interface:
         a, x, w = self.app, -1.57, 1.05
         b, load, cell = a.selected_bird, a.selected_bomb, a.selected_battery
         drain = compute_energy_drain_rate(b, load, False)
+        boost_seconds = cell.capacity / compute_energy_drain_rate(b, load, True)
         fade(root, -1.78, -0.26, -2.0, 2.0, 0.78, 0.0)
         fade(root, -4, 4, -1.0, -0.48, 0.89, 0.0, True)
         fade(root, -4, 4, -3.0, -1.0, 0.91, 0.89, True)
@@ -291,17 +293,16 @@ class Interface:
             if step == 1:
                 word(root, self.jp, b.description, x, -0.33, 0.041, STEEL)
             if step == 3:
-                word(
-                    root, self.jp, f"滑空可能時間   約 {cell.capacity / drain:.1f} 秒", x, -0.33, 0.043, STEEL
-                )
+                word(root, self.jp, f"連続ブースト   約 {boost_seconds:.1f} 秒", x, -0.326, 0.043, GOLD)
+                word(root, self.jp, "電力が切れても滑空できます", x, -0.427, 0.039, STEEL)
         else:
             for i, (key, value) in enumerate(
                 (
                     ("機体", b.name_jp),
                     ("搭載量", load.name_jp),
                     ("バッテリー", f"{cell.capacity:.0f} Wh"),
-                    ("滑空可能時間", f"約 {cell.capacity / drain:.1f} 秒"),
-                    ("消費電力", f"{drain:.1f} Wh/s"),
+                    ("連続ブースト", f"約 {boost_seconds:.1f} 秒"),
+                    ("通常消費", f"{drain:.2f} Wh/s"),
                 )
             ):
                 z = 0.382 - i * 0.183
