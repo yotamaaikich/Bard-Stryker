@@ -1,4 +1,4 @@
-"""Bird Striker (バードストライカー) - Panda3D Mouse-Only VR-Goggle Flight Game."""
+"""Bird Striker (バードストライカー) - Panda3D flight game."""
 
 from __future__ import annotations
 
@@ -22,14 +22,17 @@ from panda3d.core import (
 import simplepbr
 import airframe
 from interface import Interface, WIDTH, load_font, rect, fade, word, WHITE, STEEL, GOLD, HAIR, RIGHT, CENTER
-from environment import Hangar, build_sky, build_rain, apply_finish
+from environment import Hangar, WEATHER, build_sky, build_rain, apply_finish
+from takeoff import Takeoff, follow_camera, smooth
 from flight_ground import Terrain
+from flight_input import FlightInput
 from impact_fx import ExplosionEffect
 from game_logic import (
     BATTERY_CAP_SPECS,
     BIRD_SPECS,
     BOMB_LOAD_SPECS,
     HIT_PART_SPECS,
+    WEATHER_SPECS,
     BatteryCapSpec,
     BirdSpec,
     BombLoadSpec,
@@ -76,21 +79,26 @@ class BirdStrikerApp(ShowBase):
         self.bomb_idx = 1
         self.battery_idx = 1
         self.invert_y = False
+        self.sensitivity = 1
+        self.free_terrain = "MOUNTAIN"
+        self.free_weather = "CLEAR"
+        self.weather = WEATHER_SPECS["CLEAR"]
+        self.third_person = False
+        self.view_mix = 0.0
+        self.takeoff = None
         self.hangar_step = 0  # 0: Game Intro, 1: Bird, 2: Bombs, 3: Battery Cap, 4: Confirm & Launch
 
         # Runtime state
-        self.mode = (
-            "HANGAR"  # HANGAR | GOGGLE_TRANSITION | FLIGHT | IMPACT_SEQUENCE | STRIKE_RESULT | GAME_OVER
-        )
+        self.mode = "HANGAR"
         self.state = FlightState()
         self.target: PlaneTarget | None = None
         self.wave_index = 0
         self.is_boosting = False
-        self.launch_cursor: tuple[float, float] | None = None
+        self.controls = FlightInput(self.win if window_type != "offscreen" else None)
         self.alert_msg = ""
         self.alert_timer = 0.0
         self.transition_t = 0.0
-        self.transition_duration = 1.65
+        self.transition_duration = Takeoff.DURATION
         self.impact_t = 0.0
         self.impact_duration = 2.9
         self.fx_anchor = Vec3(0, 0, 0)
@@ -123,7 +131,7 @@ class BirdStrikerApp(ShowBase):
 
         self.bay = Hangar(self.render)
         self.accept("aspectRatioChanged", self._resize_ui)
-        self._bind_mouse_events()
+        self._bind_controls()
         self.enter_hangar()
 
         self.taskMgr.add(self._update_task, "bird_striker_update")
@@ -177,34 +185,45 @@ class BirdStrikerApp(ShowBase):
         self.ambient = AmbientLight("ambient")
         self.render.set_light(self.render.attach_new_node(self.ambient))
         self.lamps = []
+        self.lamp_rig = self.render.attach_new_node("lamps")
         for name, h, p in (("key", -45, -48), ("rim", 135, -25), ("edge", -120, -15)):
             lamp = DirectionalLight(name)
-            node = self.render.attach_new_node(lamp)
+            node = self.lamp_rig.attach_new_node(lamp)
             node.set_hpr(h, p, 0)
             self.render.set_light(node)
             self.lamps.append(lamp)
         self._light_scene()
 
-    def _light_scene(self, weather=None):
-        if weather is None:
-            fill = (0.14, 0.18, 0.26)
-            colors = ((2.35, 2.48, 2.8), (3.0, 4.4, 6.0), (1.0, 0.69, 0.39))
-        else:
+    def _light_scene(self, weather=None, outside=1.0):
+        fill = (0.14, 0.18, 0.26)
+        colors = ((2.35, 2.48, 2.8), (3.0, 4.4, 6.0), (1.0, 0.69, 0.39))
+        if weather is not None:
             sun = {"CLEAR": 1.0, "RAIN_FOG": 0.43, "STORM": 0.31}[weather]
-            fill = (0.21, 0.265, 0.335) if weather == "CLEAR" else (0.119, 0.155, 0.20)
-            colors = ((0.48, 0.51, 0.54), (2.88 * sun, 2.63 * sun, 2.27 * sun), (0.53, 0.61, 0.78))
+            daylight = (0.21, 0.265, 0.335) if weather == "CLEAR" else (0.119, 0.155, 0.20)
+            sky = ((0.48, 0.51, 0.54), (2.88 * sun, 2.63 * sun, 2.27 * sun), (0.53, 0.61, 0.78))
+
+            def blend(a, b):
+                return tuple(x + (y - x) * outside for x, y in zip(a, b))
+
+            fill = blend(fill, daylight)
+            colors = [blend(a, b) for a, b in zip(colors, sky)]
         self.ambient.set_color((*fill, 1.0))
         for lamp, c in zip(self.lamps, colors):
             lamp.set_color((*c, 1.0))
 
-    def _bind_mouse_events(self):
+    def _bind_controls(self):
         self.accept("mouse1", self._on_left_down)
         self.accept("mouse1-up", self._on_left_up)
         self.accept("mouse3", self._on_right_down)
+        self.accept("mouse2", self._toggle_view)
+        self.accept("v", self._toggle_view)
+        self.accept("escape", self.toggle_pause)
 
     def _on_left_down(self):
-        if self.mode == "FLIGHT":
-            self.is_boosting = self.state.battery > 0.0
+        if self.mode == "GOGGLE_TRANSITION":
+            self._finish_goggle_transition()
+        elif self.mode == "FLIGHT":
+            self.is_boosting = self.state.free_flight or self.state.battery > 0.0
         elif self.mode == "IMPACT_SEQUENCE":
             self._finish_impact_sequence()
 
@@ -212,8 +231,27 @@ class BirdStrikerApp(ShowBase):
         self.is_boosting = False
 
     def _on_right_down(self):
-        if self.mode == "FLIGHT" and self.target is not None:
+        if self.state.free_flight:
+            self.toggle_pause()
+        elif self.mode == "FLIGHT" and self.target is not None:
             self._skip_current_target(manual_skip=True)
+
+    def _toggle_view(self):
+        if self.mode == "FLIGHT" and self.state.free_flight:
+            self.third_person = not self.third_person
+
+    def toggle_pause(self):
+        if self.mode == "FLIGHT":
+            self.mode = "PAUSED"
+            self.controls.capture(False)
+            self.is_boosting = False
+            self.hud.set_visible(False)
+            self.ui.flight_menu(self.gameover_ui)
+        elif self.mode == "PAUSED":
+            self.ui.clear(self.gameover_ui)
+            self.controls.capture(True)
+            self.hud.set_visible(True)
+            self.mode = "FLIGHT"
 
     def _resize_ui(self, *args):
         aspect = self.get_aspect_ratio()
@@ -256,13 +294,35 @@ class BirdStrikerApp(ShowBase):
         self.invert_y = not self.invert_y
         self.ui.hangar()
 
+    def _cycle_sensitivity(self):
+        self.sensitivity = (self.sensitivity + 1) % 3
+        self.ui.hangar()
+
     def _refresh_hangar_ui(self):
         self.ui.popup = None
         self.ui.hangar()
         self.bay.select(self.selected_bird, self.selected_bomb.bomb_count)
         self._resize_ui()
 
+    def _clear_flight(self):
+        if self.takeoff is not None:
+            self.takeoff.destroy()
+            self.takeoff = None
+        if self.chase_bird_np is not None:
+            self.chase_bird_np.remove_node()
+            self.chase_bird_np = None
+        if self.target_np is not None:
+            self.target_np.remove_node()
+            self.target_np = None
+        self.target = None
+        if self.explosion_fx is not None:
+            self.explosion_fx.destroy()
+            self.explosion_fx = None
+        self.third_person = False
+        self.view_mix = 0.0
+
     def enter_hangar(self):
+        self.controls.capture(False)
         self.mode = "HANGAR"
         self.hangar_step = 0
         self.is_boosting = False
@@ -271,15 +331,10 @@ class BirdStrikerApp(ShowBase):
         self.ui.clear(self.result_ui)
         self.ui.clear(self.gameover_ui)
         self.world_root.hide()
-        if self.chase_bird_np is not None:
-            self.chase_bird_np.removeNode()
-            self.chase_bird_np = None
+        self._clear_flight()
         if self.rain_np is not None:
             self.rain_np.removeNode()
             self.rain_np = None
-        if self.explosion_fx is not None:
-            self.explosion_fx.destroy()
-            self.explosion_fx = None
         self.set_background_color(0.04, 0.11, 0.24, 1.0)
         self.bay.root.show()
         self._light_scene()
@@ -287,12 +342,15 @@ class BirdStrikerApp(ShowBase):
         self._refresh_hangar_ui()
 
     # ------------------------------------------------------------------
-    # Mission, Goggle Donning Transition & Target Generation
+    # Launch, free flight and mission setup
     # ------------------------------------------------------------------
-    def start_mission(self, skip_transition: bool = False):
+    def start_mission(self, skip_transition: bool = False, *, free_flight: bool = False):
         bird = self.selected_bird
         bat = self.selected_battery
-
+        self._clear_flight()
+        self.controls.capture(True)
+        self.hud.reset_effects()
+        self.hud.set_visible(False)
         self.hangar_ui.hide()
         self.ui.clear(self.result_ui)
         self.ui.clear(self.gameover_ui)
@@ -300,31 +358,34 @@ class BirdStrikerApp(ShowBase):
         self.wave_index = 0
         self.pending_result = None
         self.is_boosting = False
-        self.launch_cursor = None
-        if self.mouseWatcherNode is not None and self.mouseWatcherNode.hasMouse():
-            self.launch_cursor = tuple(self.mouseWatcherNode.getMouse())
+        self.wing_cycles = 0.0
+        self.wing_effort = 0.0
         self.state = FlightState(
-            pos=[0.0, 0.0, 235.0],
+            free_flight=free_flight,
+            pos=[0.0, 0.0, 410.0 if free_flight else 235.0],
             heading_deg=0.0,
-            pitch_deg=-5.0,
+            pitch_deg=0.0 if free_flight else -5.0,
             roll_deg=0.0,
             speed=bird.base_speed,
             battery=bat.capacity,
             max_battery=bat.capacity,
             durability=bird.max_durability,
             max_durability=bird.max_durability,
-            high_score=self.current_high_score,
+            high_score=0 if free_flight else self.current_high_score,
         )
 
-        if self.chase_bird_np is not None:
-            self.chase_bird_np.removeNode()
-        self.chase_bird_np = build_mechanical_bird(bird, self.selected_bomb.bomb_count)
+        self.chase_bird_np = build_mechanical_bird(bird, 0)
         self.chase_bird_np.reparent_to(self.world_root)
+        self.chase_bird_np.set_scale(self.bay.bird.get_sx())
         self.chase_bird_np.set_pos(*self.state.pos)
         self.chase_bird_np.set_hpr(self.state.heading_deg, self.state.pitch_deg, self.state.roll_deg)
 
+        self.bay.root.hide()
         self.world_root.show()
-        self._spawn_next_target()
+        if free_flight:
+            self._set_environment(self.free_terrain, self.free_weather)
+        else:
+            self._spawn_next_target()
 
         if skip_transition:
             self._finish_goggle_transition()
@@ -332,19 +393,24 @@ class BirdStrikerApp(ShowBase):
 
         self.transition_t = 0.0
         self.mode = "GOGGLE_TRANSITION"
-        self.world_root.hide()
-        self.bay.root.show()
-        self.hud.transition(0.0)
+        self.takeoff = Takeoff(self)
+        self._update_transition(0)
 
     def _finish_goggle_transition(self):
-        self.bay.root.hide()
+        if self.takeoff is not None:
+            self.takeoff.destroy()
+            self.takeoff = None
         if self.chase_bird_np is not None:
             self.chase_bird_np.hide()
         self.world_root.show()
-        self._light_scene(self.target.weather.id)
+        self.controls.recenter()
+        self._light_scene(self.weather.id)
+        if self.rain_np:
+            self.rain_np.set_shader_input("wet", WEATHER[self.weather.id][1])
         self.cam.set_pos(*self.state.pos)
         self.cam.set_hpr(self.state.heading_deg, self.state.pitch_deg, self.state.roll_deg)
         self.hud.reset_effects()
+        self.hud.opacity(0.0)
         self.hud.set_visible(True)
         self.camLens.setFov(78)
         self.camLens.set_near_far(0.32, 8500.0)
@@ -380,20 +446,21 @@ class BirdStrikerApp(ShowBase):
         self.target_np.set_h(self.target.heading_deg)
         airframe.paint(self.target_np, self.target.size, self.target.weather.id)
         airframe.pose(self.target_np, self.render)
+        self._set_environment(self.target.terrain.id, self.target.weather.id)
 
+    def _set_environment(self, region, weather):
+        self.weather = WEATHER_SPECS[weather]
         if self.terrain:
             self.terrain.destroy()
-        self.terrain = Terrain(
-            self.world_root, self.target.terrain.id, self.target.weather.id, self.state.pos
-        )
+        self.terrain = Terrain(self.world_root, region, weather, self.state.pos)
         if self.cloud_np:
             self.cloud_np.remove_node()
-        self.cloud_np = build_sky(self.world_root, self.target.weather.id)
+        self.cloud_np = build_sky(self.world_root, weather)
         if self.rain_np:
             self.rain_np.remove_node()
-        self.rain_np = build_rain(self.world_root, self.target.weather.id)
+        self.rain_np = build_rain(self.world_root, weather)
         if self.mode == "FLIGHT":
-            self._light_scene(self.target.weather.id)
+            self._light_scene(weather)
 
     def _update_environment(self, dt):
         self.scene_time += dt
@@ -446,6 +513,7 @@ class BirdStrikerApp(ShowBase):
     ):
         if self.target is None:
             return
+        self.controls.capture(False)
         self.is_boosting = False
         chosen_part = hit_part or HIT_PART_SPECS["FUSELAGE"]
         closing_speed = self.state.speed + self.target.size.speed * 0.65
@@ -569,7 +637,7 @@ class BirdStrikerApp(ShowBase):
         word(
             root,
             self.font,
-            f"死者数     {result.casualties} / {result.total_passengers} 名",
+            f"脱獄犯     {result.total_passengers} 名中 {result.casualties} 名死亡",
             x,
             -0.599,
             0.04,
@@ -606,10 +674,14 @@ class BirdStrikerApp(ShowBase):
             self.cam.set_h(self.cam.get_h() + 8.4)
 
     def _enter_game_over(self):
+        self.controls.capture(False)
         self.mode = "GAME_OVER"
         self.is_boosting = False
         self.hud.set_visible(False)
         root = self.gameover_ui
+        if self.state.free_flight:
+            self.ui.flight_menu(root, finished=True)
+            return
         self.ui.clear(root)
         fade(root, -4, 4, -2, 2, 0.84, 0.51, True)
         word(root, self.font, "飛行終了", 0, 0.321, 0.11, WHITE, CENTER)
@@ -637,62 +709,46 @@ class BirdStrikerApp(ShowBase):
         )
         self.ui.button(root, "タイトルへ戻る", -0.42, -0.555, 0.84, 0.16, self.enter_hangar, primary=True)
 
-    def _read_mouse_steer(self) -> tuple[float, float, tuple[float, float]]:
-        """Read mouse-only steering from Panda3D MouseWatcher (-1..1)."""
-        if self.mouseWatcherNode is not None and self.mouseWatcherNode.hasMouse():
-            m = self.mouseWatcherNode.getMouse()
-            mx = float(m.getX())
-            mz = float(m.getY())
-            # The launch button sits near the bottom of the window. Its click
-            # position must not steer the bird into a dive on the first frame.
-            if self.launch_cursor is not None:
-                if math.dist(self.launch_cursor, (mx, mz)) < 0.025:
-                    return 0.0, 0.0, (0.0, 0.0)
-                self.launch_cursor = None
-        else:
-            mx, mz = 0.0, 0.0
-
-        # Small deadzone near screen center
-        dead = 0.06
-        sx = 0.0 if abs(mx) < dead else (mx - math.copysign(dead, mx)) / (1.0 - dead)
-        sz = 0.0 if abs(mz) < dead else (mz - math.copysign(dead, mz)) / (1.0 - dead)
-        if self.invert_y:
-            sz = -sz
-
-        # Panda3D heading: positive H turns left, negative H turns right
-        yaw_rate = -max(-1.0, min(1.0, sx))
-        pitch_rate = max(-1.0, min(1.0, sz))
-        return yaw_rate, pitch_rate, (mx, mz)
-
     def _update_transition(self, dt: float):
         self.transition_t += min(dt, 0.05)
-        p = min(1.0, self.transition_t / self.transition_duration)
-        # Cut at black from the table to the flying mesh, then move behind
-        # the head. Fade the mesh out before it clips through the lens.
-        if p < 0.26:
-            self.hud.transition(p / 0.26)
-            return
-        self.bay.root.hide()
-        self.world_root.show()
-        self._light_scene(self.target.weather.id)
-        self.hud.transition(1.0 - (p - 0.26) / 0.14)
-        u = (p - 0.26) / 0.74
-        v = u * u * (3.0 - 2.0 * u)
-        self.state.pos[1] += self.state.speed * 0.45 * min(dt, 0.05)
-        self.chase_bird_np.set_pos(*self.state.pos)
-        if v < 0.81:
-            self.chase_bird_np.show()
-            animate_bird_wing_flap(self.chase_bird_np, self.transition_t, spread=0.74, flap_hz=2.8)
-        else:
-            self.chase_bird_np.hide()
-        self.cam.set_pos(
-            self.state.pos[0], self.state.pos[1] - 5.5 * (1.0 - v), self.state.pos[2] + 1.3 * (1.0 - v)
-        )
-        self.cam.set_hpr(self.state.heading_deg, self.state.pitch_deg - 7.0 * (1.0 - v), 0)
-        self.camLens.set_fov(67.0 + 11.0 * v)
+        outside = self.takeoff.pose(min(self.transition_t, self.transition_duration))
+        self._light_scene(self.weather.id, outside)
+        if self.rain_np:
+            self.rain_np.set_shader_input("wet", WEATHER[self.weather.id][1] * outside)
         self._update_environment(dt)
-        if p >= 1.0:
+        if self.transition_t >= self.transition_duration - 1e-6:
             self._finish_goggle_transition()
+
+    def _flight_camera(self, dt):
+        state = self.state
+        self.view_mix = max(0.0, min(1.0, self.view_mix + (dt if self.third_person else -dt) / 0.9))
+        amount = smooth(self.view_mix)
+        position = Vec3(*state.pos)
+        shake = state.turbulence_shake
+        if shake > 0.02:
+            position.x += self.rng.uniform(-shake, shake) * 0.55
+            position.z += self.rng.uniform(-shake, shake) * 0.55
+        if amount > 0:
+            # Integrate the beat phase so easing off boost never resets a stroke.
+            effort = float(state.is_boosting)
+            self.wing_effort += (effort - self.wing_effort) * (1 - math.exp(-6.5 * dt))
+            beat_hz = {"eagle": 1.75, "falcon": 2.3, "swallow": 2.8}[self.selected_bird.id]
+            self.wing_cycles += dt * (0.38 + (beat_hz - 0.38) * self.wing_effort)
+            animate_bird_wing_flap(
+                self.chase_bird_np, self.wing_cycles, spread=0.075 + 0.545 * self.wing_effort, flap_hz=1.0
+            )
+        follow_camera(
+            self.cam,
+            self.chase_bird_np,
+            position,
+            (state.heading_deg, state.pitch_deg, state.roll_deg),
+            amount,
+        )
+        target_fov = (92.0 if state.is_boosting else 78.0) - 12 * amount
+        fov = self.camLens.get_fov()[0]
+        self.camLens.set_fov(fov + (target_fov - fov) * (1.0 - math.exp(-7.0 * dt)))
+        self.hud.opacity(smooth(state.flight_seconds / 0.32))
+        self._update_environment(dt)
 
     def _replay_camera(self, progress):
         angle = math.radians(self.target.heading_deg)
@@ -749,6 +805,12 @@ class BirdStrikerApp(ShowBase):
     def _update_task(self, task):
         dt = min(0.05, globalClock.getDt())  # noqa: F821 (Panda3D builtin)
 
+        if self.mode in ("FLIGHT", "GOGGLE_TRANSITION"):
+            self.controls.capture(True)
+            if self.controls.window is not None and self.controls.center is None:
+                self.is_boosting = False
+                return task.cont
+
         if self.mode == "HANGAR":
             amplitude = 3.0 if self.hangar_step == 0 else 23.0
             desired = 119.0 + math.sin(task.time * 0.48) * amplitude
@@ -757,6 +819,7 @@ class BirdStrikerApp(ShowBase):
             return task.cont
 
         if self.mode == "GOGGLE_TRANSITION":
+            self.controls.recenter()
             self._update_transition(dt)
             return task.cont
 
@@ -769,7 +832,7 @@ class BirdStrikerApp(ShowBase):
                 self._update_sequential_score_ui(dt)
             return task.cont
 
-        if self.mode != "FLIGHT" or self.target is None or self.target_np is None:
+        if self.mode != "FLIGHT":
             return task.cont
 
         if self.alert_timer > 0.0:
@@ -777,7 +840,9 @@ class BirdStrikerApp(ShowBase):
             if self.alert_timer == 0.0:
                 self.alert_msg = ""
 
-        yaw_rate, pitch_rate, mouse_norm = self._read_mouse_steer()
+        yaw_rate, pitch_rate, roll_rate, space, mouse_norm = self.controls.read(
+            self.mouseWatcherNode, dt, self.sensitivity, self.invert_y
+        )
         prev_pos = list(self.state.pos)
 
         step_elytra_physics(
@@ -787,35 +852,28 @@ class BirdStrikerApp(ShowBase):
             battery_cap=self.selected_battery,
             steer_yaw_rate=yaw_rate,
             steer_pitch_rate=pitch_rate,
-            is_boosting=self.is_boosting,
+            steer_roll_rate=roll_rate,
+            is_boosting=self.is_boosting or space,
             dt=dt,
-            weather=self.target.weather,
+            weather=self.weather,
         )
-        self.is_boosting = self.state.is_boosting
+        self.is_boosting = self.is_boosting and self.state.is_boosting
 
         if self.state.game_over:
             self._enter_game_over()
             return task.cont
 
-        # Advance target airliner along its head-on heading
+        self._flight_camera(dt)
+        if self.state.free_flight:
+            self.hud.update(self.state, self.selected_bird, None, None, None, None, mouse_norm)
+            return task.cont
+
+        # Advance the transport.
         t_rad = math.radians(self.target.heading_deg)
         self.target.pos[0] += -math.sin(t_rad) * self.target.size.speed * dt
         self.target.pos[1] += math.cos(t_rad) * self.target.size.speed * dt
         self.target_np.set_pos(*self.target.pos)
         airframe.pose(self.target_np, self.render)
-
-        # Update camera (VR-goggle bird perspective + turbulence shake + boost FOV)
-        shake = self.state.turbulence_shake
-        sx = self.rng.uniform(-shake, shake) * 0.55 if shake > 0.02 else 0.0
-        sz = self.rng.uniform(-shake, shake) * 0.55 if shake > 0.02 else 0.0
-        self.cam.set_pos(self.state.pos[0] + sx, self.state.pos[1], self.state.pos[2] + sz)
-        self.cam.set_hpr(self.state.heading_deg, self.state.pitch_deg, self.state.roll_deg)
-
-        target_fov = 92.0 if self.state.is_boosting else 78.0
-        cur_fov = self.camLens.getFov()[0]
-        self.camLens.setFov(cur_fov + (target_fov - cur_fov) * min(1.0, 8.0 * dt))
-
-        self._update_environment(dt)
 
         # Swept part-by-part hit detection (windshield / engines / wings / tail / fuselage)
         hit_part = check_segment_plane_hit(prev_pos, self.state.pos, self.target, pad_radius=2.8)
@@ -823,16 +881,15 @@ class BirdStrikerApp(ShowBase):
             self._trigger_strike(hit_precision=1.05, hit_part=hit_part)
             return task.cont
 
-        # Fly-past detection (player passed beyond the oncoming plane)
+        # A loop can reverse the player's heading without either aircraft
+        # passing the other. Measure the crossing along the transport's path.
         rel = Vec3(
             self.target.pos[0] - self.state.pos[0],
             self.target.pos[1] - self.state.pos[1],
             self.target.pos[2] - self.state.pos[2],
         )
-        h_rad = math.radians(self.state.heading_deg)
-        fwd = Vec3(-math.sin(h_rad), math.cos(h_rad), 0.0)
-        forward_dot = rel.dot(fwd)
-        if forward_dot < -26.0:
+        passed = rel.dot(Vec3(-math.sin(t_rad), math.cos(t_rad), 0.0))
+        if passed > 26.0 or math.hypot(rel.x, rel.y) > 2350.0:
             self._skip_current_target(manual_skip=False)
             return task.cont
 

@@ -1,4 +1,4 @@
-"""Blender 5.3 GLB generator for PA-320L Airliners and Sci-Fi Hangar Start Room.
+"""Blender 5.3 GLB generator for the autonomous transports and hangar.
 
 Run via:
     "C:/Program Files/Blender Foundation/Blender 5.3/blender.exe" --background --python tools/generate_blender_world_assets.py
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import os
+import sys
 
 import bpy
 import bmesh
@@ -161,10 +162,10 @@ def make_swept_surface(
 
 def export_airliner(quad_engine: bool, out_path: str):
     clear_scene()
-    white = make_mat("white", (0.94, 0.96, 0.99, 1.0), metallic=0.18, roughness=0.28)
-    belly = make_mat("belly", (0.76, 0.80, 0.86, 1.0), metallic=0.32, roughness=0.34)
-    navy = make_mat("navy", (0.014, 0.054, 0.108, 1.0), metallic=0.30, roughness=0.30)
-    stripe = make_mat("stripe", (0.024, 0.24, 0.46, 1.0), metallic=0.25, roughness=0.28)
+    white = make_mat("titanium", (0.32, 0.38, 0.44, 1.0), metallic=0.32, roughness=0.36)
+    belly = make_mat("belly", (0.077, 0.094, 0.116, 1.0), metallic=0.32, roughness=0.34)
+    navy = make_mat("graphite", (0.029, 0.038, 0.058, 1.0), metallic=0.30, roughness=0.30)
+    stripe = make_mat("oxide", (0.84, 0.108, 0.014, 1.0), metallic=0.25, roughness=0.28)
     silver = make_mat("silver", (0.82, 0.86, 0.90, 1.0), metallic=0.92, roughness=0.18)
     glass = make_mat("glass", (0.009, 0.024, 0.044, 1.0), metallic=0.10, roughness=0.08)
     dark_core = make_mat("dark_core", (0.08, 0.10, 0.14, 1.0), metallic=0.72, roughness=0.36)
@@ -249,22 +250,25 @@ def export_airliner(quad_engine: bool, out_path: str):
                 if prev:
                     panel(side, [prev[0],here[0],here[1],prev[1]],mat,.009)
                 prev=here
-        for i in range(27):
-            y = -7.44+i*.631
-            pane(side,y,.222,.149,.117,4,.017)
-            pane(side,y,.222,.121,.1,0,.028)
-        for y in (-8.54,9.84):
+        # Sealed loading hatches and three diagonal identification bars.
+        for i in range(3):
+            for j in range(18):
+                a = .055 + j*.047
+                y = -6.3 + i*.63 + a*.74
+                panel(side, [(y,a),(y+.38,a),(y+.415,a+.047),(y+.035,a+.047)],2,.025)
+        for y in (-8.54,5.7,9.84):
+            width = 1.84 if y == 5.7 else .414
             # Door outline follows the cross section instead of a flat decal.
             for i in range(23):
                 angle=-.49+i*.0475
-                for edge in (y-.414,y+.414):
+                for edge in (y-width,y+width):
                     panel(side,[(edge,angle),(edge+.02,angle),(edge+.02,angle+.048),
-                                (edge,angle+.048)],4,.018)
+                                (edge,angle+.048)],1,.018)
             for angle in (-.49,.601):
-                panel(side,[(y-.414,angle),(y+.434,angle),(y+.434,angle+.012),
-                            (y-.414,angle+.012)],4,.021)
-            pane(side,y,.222,.089,.066,0,.028)
-            pane(side,y-.145,.036,.076,.012,4,.028)
+                panel(side,[(y-width,angle),(y+width+.02,angle),(y+width+.02,angle+.012),
+                            (y-width,angle+.012)],1,.021)
+            for latch in (-.26,.17,.48):
+                pane(side,y-width+.09,latch,.073,.024,1,.028)
         # Split the cockpit glass into six panes with narrow ivory mullions.
         for edges in (
             ((10.64,.409,10.91,.742),(11.22,.424,11.41,.806)),
@@ -419,7 +423,7 @@ def export_airliner(quad_engine: bool, out_path: str):
     vtail.location = Vector((0.0, -11.4, 1.0))
     vtail.rotation_euler = Euler((0.0, math.radians(-90), 0.0), "XYZ")
 
-    # A swept two-tone fin marking shared with the hangar title.
+    # High-visibility ID marks on both sides of the transport fleet.
     mark = bmesh.new()
     for side in (-1,1):
         for i in range(3):
@@ -433,7 +437,7 @@ def export_airliner(quad_engine: bool, out_path: str):
             if face.normal.x*side<0:
                 face.normal_flip()
             face.material_index = int(i==2)
-    create_obj("fin insignia",mark,[white,gold],smooth=False)
+    create_obj("fin insignia",mark,[stripe,gold],smooth=False)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     bpy.ops.export_scene.gltf(filepath=out_path, export_format="GLB", export_yup=True)
     print(f"Exported Blender Airliner GLB: {out_path}")
@@ -581,7 +585,8 @@ def export_hangar(out_path: str):
 def main():
     export_airliner(False, os.path.join(OUT_DIR, "airliner_twin.glb"))
     export_airliner(True, os.path.join(OUT_DIR, "airliner_quad.glb"))
-    export_hangar(os.path.join(OUT_DIR, "hangar.glb"))
+    if "--transports-only" not in sys.argv:
+        export_hangar(os.path.join(OUT_DIR, "hangar.glb"))
 
 
 if __name__ == "__main__":

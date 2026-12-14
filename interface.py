@@ -17,7 +17,14 @@ from panda3d.core import (
     TextNode,
     TransparencyAttrib,
 )
-from game_logic import BIRD_SPECS, BOMB_LOAD_SPECS, BATTERY_CAP_SPECS, compute_energy_drain_rate
+from game_logic import (
+    BATTERY_CAP_SPECS,
+    BIRD_SPECS,
+    BOMB_LOAD_SPECS,
+    TERRAIN_SPECS,
+    WEATHER_SPECS,
+    compute_energy_drain_rate,
+)
 
 WHITE = (0.956, 0.965, 0.95, 1)
 STEEL = (0.68, 0.752, 0.795, 1)
@@ -185,6 +192,9 @@ class Interface:
     def _title(self, root):
         a = self.app
         x, w = -1.555, 0.925
+        if self.popup == "free":
+            self._free_setup(root)
+            return
         if self.popup:
             self._details(root, x, w)
             return
@@ -199,15 +209,16 @@ class Interface:
         self.button(root, "出撃準備", x, 0.014, w, 0.146, a._next_hangar_step, primary=True, size=0.054)
         for i, (label, cmd) in enumerate(
             (
+                ("自由飛行", partial(self.toggle, "free")),
                 ("操作方法", partial(self.toggle, "controls")),
                 ("設定", partial(self.toggle, "settings")),
                 ("飛行記録", partial(self.toggle, "records")),
                 ("終了", a.userExit),
             )
         ):
-            z = -0.153 - i * 0.133
-            self.button(root, label, x, z, w, 0.131, cmd)
-            rect(root, x, z - 0.067, w, 0.0025, HAIR)
+            z = -0.143 - i * 0.124
+            self.button(root, label, x, z, w, 0.121, cmd, active=i == 0)
+            rect(root, x, z - 0.062, w, 0.0025, HAIR)
         word(root, self.jp, "最高記録", x, -0.848, 0.037, STEEL)
         word(root, self.digits, f"{max(a.high_scores.values()):,}  pt", x + w, -0.85, 0.06, WHITE, RIGHT)
         word(
@@ -222,6 +233,98 @@ class Interface:
             True,
         )
 
+    def _cycle_free(self, name, choices, direction):
+        a = self.app
+        value = (choices.index(getattr(a, name)) + direction) % len(choices)
+        setattr(a, name, choices[value])
+        a.bay.select(a.selected_bird, 0)
+        self.hangar()
+
+    def _free_setup(self, root):
+        a, x, w = self.app, -1.57, 1.05
+        word(root, self.jp, "自由飛行", x, 0.638, 0.093)
+        rect(root, x, 0.546, w, 0.005, GOLD)
+        word(root, self.jp, "電力無制限     輸送機・採点なし", x, 0.435, 0.043, STEEL)
+        rows = (
+            ("機体", "bird_idx", tuple(range(len(BIRD_SPECS))), a.selected_bird.name_jp),
+            ("地形", "free_terrain", tuple(TERRAIN_SPECS), TERRAIN_SPECS[a.free_terrain].name_jp),
+            ("天候", "free_weather", tuple(WEATHER_SPECS), WEATHER_SPECS[a.free_weather].name_jp),
+        )
+        for i, (label, name, values, text) in enumerate(rows):
+            z = 0.204 - 0.257 * i
+            word(root, self.jp, label, x, z + 0.103, 0.039, STEEL)
+            rect(root, x, z - 0.076, w, 0.151, (0.055, 0.09, 0.128, 0.75))
+            for offset, symbol, sign in ((0, "<", -1), (w - 0.15, ">", 1)):
+                self.button(
+                    root,
+                    symbol,
+                    x + offset,
+                    z,
+                    0.15,
+                    0.15,
+                    partial(self._cycle_free, name, values, sign),
+                    active=False,
+                    align=CENTER,
+                    size=0.06,
+                )
+            word(root, self.jp, text, x + w / 2, z - 0.017, 0.048, WHITE, CENTER)
+        word(root, self.jp, "W / S  上下     A / D  ロール     Space  加速", x, -0.534, 0.04, STEEL)
+        self.button(root, "戻る", x, -0.746, 0.312, 0.153, partial(self.toggle, "free"), align=CENTER)
+        self.button(
+            root,
+            "飛び立つ",
+            x + 0.339,
+            -0.746,
+            w - 0.339,
+            0.153,
+            partial(a.start_mission, free_flight=True),
+            primary=True,
+        )
+
+    def flight_menu(self, root, finished=False):
+        a = self.app
+        self.clear(root)
+        fade(root, -4, 4, -2, 2, 0.91, 0.56, True)
+        word(root, self.jp, "飛行終了" if finished else "一時停止", 0, 0.469, 0.088, WHITE, CENTER)
+        free = a.state.free_flight
+        name = "自由飛行" if free else "通常飛行"
+        region = TERRAIN_SPECS[a.free_terrain] if free else a.target.terrain
+        word(
+            root,
+            self.jp,
+            f"{name}    /    {region.name_jp}    /    {a.weather.name_jp}",
+            0,
+            0.317,
+            0.042,
+            STEEL,
+            CENTER,
+        )
+        word(
+            root,
+            self.digits,
+            f"{a.state.flight_time}      {a.state.distance_m / 1000:.2f} km",
+            0,
+            0.157,
+            0.082,
+            GOLD,
+            CENTER,
+        )
+        if finished:
+            word(root, self.jp, "地表に接触しました", 0, 0.028, 0.043, WHITE, CENTER)
+        else:
+            self.button(root, "飛行を続ける", -0.42, -0.074, 0.84, 0.14, a.toggle_pause, primary=True)
+        self.button(
+            root,
+            "もう一度飛ぶ",
+            -0.42,
+            -0.255,
+            0.84,
+            0.14,
+            partial(a.start_mission, free_flight=free),
+            primary=finished,
+        )
+        self.button(root, "格納庫へ戻る", -0.42, -0.436, 0.84, 0.14, a.enter_hangar)
+
     def _details(self, root, x, w):
         a = self.app
         title = {"controls": "操作方法", "settings": "設定", "records": "飛行記録"}[self.popup]
@@ -230,7 +333,7 @@ class Interface:
         if self.popup == "settings":
             self.button(
                 root,
-                "上下反転    " + ("オン" if a.invert_y else "オフ"),
+                "マウス上下反転    " + ("オン" if a.invert_y else "オフ"),
                 x,
                 0.354,
                 w,
@@ -238,18 +341,33 @@ class Interface:
                 a._toggle_invert_y,
                 active=True,
             )
+            self.button(
+                root,
+                "マウス感度    " + ("低め", "標準", "高め")[a.sensitivity],
+                x,
+                0.136,
+                w,
+                0.175,
+                a._cycle_sensitivity,
+                active=True,
+            )
+            word(root, self.jp, "飛行中はカーソルを中央に固定します", x, -0.108, 0.039, STEEL)
         elif self.popup == "controls":
             for i, (key, action) in enumerate(
                 (
-                    ("マウス移動", "機体の向きを変える"),
-                    ("左ボタン長押し", "ブーストで加速・上昇"),
-                    ("滑空中の上昇", "降下で得た速度を使う"),
-                    ("右クリック", "次の旅客機へ進む"),
-                    ("衝突後のクリック", "結果に進む"),
+                    ("マウス", "上下左右に操縦"),
+                    ("W  /  S", "機首を下げる / 上げる"),
+                    ("A  /  D", "左 / 右にロール"),
+                    ("Q  /  E", "左 / 右に旋回"),
+                    ("Space・左長押し", "ブースト"),
+                    ("右クリック", "通常は通過、自由は休止"),
+                    ("V・中央クリック", "自由飛行の視点変更"),
                 )
             ):
-                word(root, self.jp, key, x, 0.422 - i * 0.215, 0.041, STEEL)
-                word(root, self.jp, action, x, 0.338 - i * 0.215, 0.053)
+                z = 0.412 - 0.126 * i
+                word(root, self.jp, key, x, z, 0.04, STEEL)
+                word(root, self.jp, action, x + 0.385, z, 0.045)
+            word(root, self.jp, "Space + S  宙返り      Esc  一時停止", x, -0.534, 0.042, GOLD)
         else:
             for i, spec in enumerate(BIRD_SPECS):
                 word(root, self.jp, spec.name_jp, x, 0.386 - i * 0.34, 0.049, STEEL)
@@ -309,6 +427,8 @@ class Interface:
                 word(root, self.jp, key, x, z, 0.041, STEEL)
                 word(root, self.jp, value, x + w, z, 0.047, WHITE, RIGHT)
                 rect(root, x, z - 0.069, w, 0.0025, HAIR)
+            word(root, self.jp, "第七刑務所の重犯罪者が集団脱獄", x, -0.516, 0.042, GOLD)
+            word(root, self.jp, "自動輸送機の搭乗者は全員が脱獄犯", x, -0.606, 0.041, WHITE)
         self.button(root, "戻る", x, -0.769, 0.312, 0.153, a._prev_hangar_step, align=CENTER)
         self.button(
             root,

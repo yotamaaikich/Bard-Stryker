@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import math
 import random
+from unittest.mock import Mock
+
+from panda3d.core import KeyboardButton, LQuaterniond, WindowProperties
+from flight_input import FlightInput
 
 from game_logic import (
     BATTERY_CAP_SPECS,
@@ -63,10 +68,10 @@ def test_glide_climbs_only_with_airspeed_or_thrust():
         state = FlightState(speed=bird.base_speed, pitch_deg=0)
         for _ in range(20):
             step_elytra_physics(state, bird, load, cap, 0, 1, False, 0.05)
-        assert state.pos[2] < 220.0 and state.battery > 128.0
+        assert state.pos[2] < 220.0 and state.battery > cap.capacity - 2.0
         for _ in range(20):
             step_elytra_physics(state, bird, load, cap, 0, 1, True, 0.05)
-        assert state.pos[2] > 220.0 and state.battery < 110.0
+        assert state.pos[2] > 220.0 and state.battery < cap.capacity - 20.0
 
         state = FlightState(speed=bird.base_speed, pitch_deg=-30, battery=0)
         for _ in range(20):
@@ -251,6 +256,105 @@ def test_wake_turbulence_can_destroy_bird():
     assert state.game_over is True
 
 
+def test_relative_mouse_and_keyboard():
+    win = Mock()
+    props = WindowProperties()
+    props.set_size(1280, 720)
+    props.set_foreground(True)
+    win.get_properties.return_value = props
+    pointer = win.get_pointer.return_value
+
+    def move(index, x, y):
+        pointer.get_x.return_value = x
+        pointer.get_y.return_value = y
+        return True
+
+    win.move_pointer.side_effect = move
+    move(0, 244, 620)
+    controls = FlightInput(win)
+    controls.capture(True)
+    request = win.request_properties.call_args.args[0]
+    assert request.get_cursor_hidden() and request.get_mouse_mode() == WindowProperties.M_confined
+    assert controls.center == (640, 360)
+    assert controls.read(None, 1 / 60, 1, False)[:2] == (0, 0)
+    move(0, 660, 342)
+    yaw, pitch, *_ = controls.read(None, 1 / 60, 1, False)
+    assert yaw < 0 and pitch > 0
+    assert pointer.get_x() == 640 and pointer.get_y() == 360
+    for _ in range(60):
+        yaw, pitch, *_ = controls.read(None, 1 / 60, 1, False)
+    assert max(abs(yaw), abs(pitch)) < 0.0001
+    watcher = Mock()
+    keys = {KeyboardButton.ascii_key(k) for k in "sdq"} | {KeyboardButton.space()}
+    watcher.is_button_down.side_effect = keys.__contains__
+    assert controls.read(watcher, 1 / 60, 1, True)[:4] == (0.52, 1, 1, True)
+    props.set_foreground(False)
+    controls.capture(True)
+    assert controls.center is None
+    request = win.request_properties.call_args.args[0]
+    assert not request.get_cursor_hidden() and request.get_mouse_mode() == WindowProperties.M_absolute
+
+
+def test_boost_loops_and_rolls_are_continuous():
+    for bird in BIRD_SPECS:
+        for pitch, roll, factor in ((1, 0, 1.2), (0, 1, 2.1)):
+            state = FlightState(speed=bird.base_speed, pitch_deg=0)
+            previous = LQuaterniond()
+            inverted = False
+            dt = 1 / 60
+            duration = 360 / (bird.turn_rate * factor) + 0.08
+            for _ in range(round(duration / dt)):
+                step_elytra_physics(
+                    state,
+                    bird,
+                    BOMB_LOAD_SPECS[1],
+                    BATTERY_CAP_SPECS[1],
+                    0,
+                    pitch,
+                    True,
+                    dt,
+                    steer_roll_rate=roll,
+                )
+                q = LQuaterniond()
+                q.set_hpr((state.heading_deg, state.pitch_deg, state.roll_deg))
+                assert abs(q.dot(previous)) > 0.998
+                inverted |= q.get_up().z < -0.97
+                previous = q
+            assert inverted and q.get_up().z > 0.99 and q.get_forward().y > 0.99
+            assert not state.game_over and state.battery > 0
+
+
+def test_bank_then_pull_turns_towards_the_lower_wing():
+    for bird in BIRD_SPECS:
+        for side in (-1, 1):
+            for fps in (30, 120):
+                state = FlightState(speed=bird.base_speed, pitch_deg=0, free_flight=True)
+                load, cap = BOMB_LOAD_SPECS[1], BATTERY_CAP_SPECS[1]
+                # Stop rolling near 80 degrees, then pull on the local wing axis.
+                while abs(state.roll_deg) < 74:
+                    step_elytra_physics(state, bird, load, cap, 0, 0, True, 1 / fps, steer_roll_rate=side)
+                    assert state.flight_seconds < 1.0
+                for _ in range(round(85 * fps / (bird.turn_rate * 1.2))):
+                    step_elytra_physics(state, bird, load, cap, 0, 1, True, 1 / fps)
+                assert state.pos[0] * side > 20
+                assert -math.sin(math.radians(state.heading_deg)) * side > 0.92
+                assert abs(state.pitch_deg) < 20
+                for _ in range(3 * fps):
+                    step_elytra_physics(state, bird, load, cap, 0, 0, False, 1 / fps)
+                assert abs(state.pitch_deg) < 1 and abs(state.roll_deg) < 1
+
+
+def test_free_flight_unlimited_power():
+    state = FlightState(pitch_deg=0, free_flight=True)
+    for _ in range(2401):
+        step_elytra_physics(
+            state, BIRD_SPECS[0], BOMB_LOAD_SPECS[-1], BATTERY_CAP_SPECS[-1], 0, 0, True, 0.05
+        )
+    assert state.battery == state.max_battery and state.is_boosting
+    assert state.unpowered_seconds == 0 and state.flight_time == "02:00"
+    assert state.distance_m > 10000 and not state.game_over
+
+
 def test_panda3d_offscreen_smoke(tmp_path):
     from main import BirdStrikerApp
 
@@ -276,29 +380,29 @@ def test_panda3d_offscreen_smoke(tmp_path):
         assert app.target is not None
 
         # Step through the 3rd-person -> 1st-person goggle transition animation
-        for _ in range(50):
+        rig = app.takeoff
+        ankle = rig.gear.foot.get_pos(rig.room)
+        for _ in range(math.ceil(app.transition_duration / 0.05)):
             app._update_transition(0.05)
+            if app.transition_t < rig.LIFTOFF:
+                assert (rig.gear.foot.get_pos(rig.room) - ankle).length() < 0.001
+            elif 1.7 < app.transition_t < 2.5:
+                assert rig.gear.foot.get_z(rig.room) > ankle.z + 0.5
             if app.mode == "FLIGHT":
                 break
         assert app.mode == "FLIGHT"
+        assert rig.room.is_empty()
+        app.toggle_pause()
+        assert app.mode == "PAUSED"
+        app.toggle_pause()
+        assert app.mode == "FLIGHT" and not app.state.free_flight
 
-        # A stationary launch click must not steer the first flight frame.
-        class Pointer:
-            def hasMouse(self):
-                return True
-
-            def getMouse(self):
-                from panda3d.core import Point2
-                return Point2(-.49, -.77)
-
-        watcher = app.mouseWatcherNode
-        app.mouseWatcherNode = Pointer()
-        app.launch_cursor = (-.49, -.77)
-        assert app._read_mouse_steer()[:2] == (0.0, 0.0)
-        app.launch_cursor = (-.30, -.40)
-        assert app._read_mouse_steer()[1] < 0.0
-        assert app.launch_cursor is None
-        app.mouseWatcherNode = watcher
+        # Looking back mid-loop must not advance the wave or change scenery.
+        wave = app.wave_index
+        app.state.heading_deg = 180
+        app.taskMgr.step()
+        assert app.wave_index == wave
+        app.state.heading_deg = 0
 
         # Step a few frames in flight
         app.is_boosting = True
@@ -345,7 +449,7 @@ def test_panda3d_offscreen_smoke(tmp_path):
             assert app.mode == "GOGGLE_TRANSITION"
             assert app.state.durability == app.selected_bird.max_durability
             assert app.state.battery == app.state.max_battery
-            for _ in range(50):
+            for _ in range(math.ceil(app.transition_duration / 0.05)):
                 app._update_transition(0.05)
                 if app.mode == "FLIGHT":
                     break
@@ -353,5 +457,44 @@ def test_panda3d_offscreen_smoke(tmp_path):
 
         app.enter_hangar()
         assert app.mode == "HANGAR"
+
+        old_scores = hs_file.read_bytes() if hs_file.exists() else None
+        app.ui.toggle("free")
+        app.ui._cycle_free("bird_idx", (0, 1, 2), 1)
+        app.free_weather = "STORM"
+        app.start_mission(free_flight=True)
+        assert app.target is None and app.target_np is None and app.wave_index == 0
+        assert app.weather.id == "STORM" and app.rain_np
+        for _ in range(math.ceil(app.transition_duration / 0.05) - 1):
+            app._update_transition(0.05)
+        start = app.cam.get_pos()
+        app._update_transition(0.05)
+        assert app.mode == "FLIGHT" and app.takeoff is None
+        assert (start - app.cam.get_pos()).length() <= app.selected_bird.base_speed * 0.05 + 0.1
+        assert app.chase_bird_np.is_hidden() and app.hud.supplies.is_hidden()
+        app._toggle_view()
+        app._on_left_down()
+        app.taskMgr.step()
+        assert app.state.is_boosting
+        for _ in range(20):
+            app._flight_camera(0.05)
+        assert not app.chase_bird_np.is_hidden()
+        app._on_right_down()
+        seconds = app.state.flight_seconds
+        app.taskMgr.step()
+        assert app.mode == "PAUSED" and app.state.flight_seconds == seconds
+        app.toggle_pause()
+        assert app.mode == "FLIGHT" and not app.is_boosting
+        app.state.pos[2] = 5
+        app.taskMgr.step()
+        assert app.mode == "GAME_OVER" and app.state.game_over
+        app.start_mission(free_flight=True)
+        app._on_left_down()
+        assert app.mode == "FLIGHT" and not app.third_person
+        assert app.state.flight_seconds == 0 and app.state.distance_m == 0
+        assert (hs_file.read_bytes() if hs_file.exists() else None) == old_scores
+        app.enter_hangar()
+        app.start_mission(skip_transition=True)
+        assert app.target and not app.state.free_flight and not app.hud.supplies.is_hidden()
     finally:
         app.destroy()

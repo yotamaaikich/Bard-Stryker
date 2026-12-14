@@ -7,6 +7,8 @@ import math
 import random
 from typing import Literal
 
+from panda3d.core import LQuaterniond
+
 
 OutcomeType = Literal["CRASH", "EMERGENCY_LANDING"]
 WeatherId = Literal["CLEAR", "RAIN_FOG", "STORM"]
@@ -253,22 +255,22 @@ BOMB_LOAD_SPECS: list[BombLoadSpec] = [
 BATTERY_CAP_SPECS: list[BatteryCapSpec] = [
     BatteryCapSpec(
         id="compact",
-        name_jp="軽量上限 (80 Wh / +25%スコア)",
-        capacity=80.0,
+        name_jp="軽量 (160 Wh / +25%スコア)",
+        capacity=160.0,
         weight_drag=0.0,
         score_bonus=1.25,
     ),
     BatteryCapSpec(
         id="standard",
-        name_jp="標準上限 (130 Wh / +0%)",
-        capacity=130.0,
+        name_jp="標準 (260 Wh / +0%)",
+        capacity=260.0,
         weight_drag=0.04,
         score_bonus=1.00,
     ),
     BatteryCapSpec(
         id="extended",
-        name_jp="拡張上限 (190 Wh / 重負荷)",
-        capacity=190.0,
+        name_jp="拡張 (380 Wh / 重負荷)",
+        capacity=380.0,
         weight_drag=0.11,
         score_bonus=0.90,
     ),
@@ -338,7 +340,7 @@ TERRAIN_SPECS: dict[TerrainId, TerrainSpec] = {
 PLANE_SIZE_SPECS: list[PlaneSizeSpec] = [
     PlaneSizeSpec(
         id="regional",
-        name_jp="小型旅客機",
+        name_jp="小型輸送機",
         scale=0.85,
         min_passengers=65,
         max_passengers=110,
@@ -349,7 +351,7 @@ PLANE_SIZE_SPECS: list[PlaneSizeSpec] = [
     ),
     PlaneSizeSpec(
         id="narrow",
-        name_jp="中型旅客機",
+        name_jp="中型輸送機",
         scale=1.15,
         min_passengers=150,
         max_passengers=220,
@@ -360,7 +362,7 @@ PLANE_SIZE_SPECS: list[PlaneSizeSpec] = [
     ),
     PlaneSizeSpec(
         id="wide",
-        name_jp="大型旅客機",
+        name_jp="大型輸送機",
         scale=1.50,
         min_passengers=280,
         max_passengers=390,
@@ -371,7 +373,7 @@ PLANE_SIZE_SPECS: list[PlaneSizeSpec] = [
     ),
     PlaneSizeSpec(
         id="jumbo",
-        name_jp="超大型ジャンボ",
+        name_jp="超大型輸送機",
         scale=1.90,
         min_passengers=420,
         max_passengers=560,
@@ -429,8 +431,8 @@ class FlightState:
     pitch_deg: float = -4.0
     roll_deg: float = 0.0
     speed: float = 52.0
-    battery: float = 130.0
-    max_battery: float = 130.0
+    battery: float = BATTERY_CAP_SPECS[1].capacity
+    max_battery: float = BATTERY_CAP_SPECS[1].capacity
     durability: float = 100.0
     max_durability: float = 100.0
     last_strike_score: int = 0
@@ -449,6 +451,17 @@ class FlightState:
     unpowered_seconds: float = 0.0
     game_over: bool = False
     game_over_reason: str = ""
+    free_flight: bool = False
+    flight_seconds: float = 0.0
+    distance_m: float = 0.0
+    yaw_input: float = 0.0
+    pitch_input: float = 0.0
+    roll_input: float = 0.0
+
+    @property
+    def flight_time(self) -> str:
+        minutes, seconds = divmod(int(self.flight_seconds), 60)
+        return f"{minutes:02d}:{seconds:02d}"
 
 
 def compute_energy_drain_rate(
@@ -502,7 +515,7 @@ def generate_plane_target(
     heading_deg: float = 0.0,
     rng: random.Random | None = None,
 ) -> PlaneTarget:
-    """Spawn a passenger plane ahead flying head-on toward the player."""
+    """Spawn an autonomous transport carrying escapees."""
     r = rng or random.Random()
     size = r.choice(PLANE_SIZE_SPECS)
     weather = r.choice(list(WEATHER_SPECS.values()))
@@ -539,7 +552,7 @@ def generate_plane_target(
 
 
 def world_to_plane_local(point: list[float] | tuple[float, float, float], target: PlaneTarget) -> tuple[float, float, float]:
-    """Convert a world-space point into the passenger plane's local space (+Y nose, +X right, +Z up)."""
+    """Convert a world-space point into the transport's local space (+Y nose, +X right, +Z up)."""
     dx = point[0] - target.pos[0]
     dy = point[1] - target.pos[1]
     dz = point[2] - target.pos[2]
@@ -663,6 +676,47 @@ def predict_aimed_part(
     return None
 
 
+def _stick(current: float, command: float, dt: float) -> float:
+    """Short input ramp with a faster release to prevent overshoot."""
+    command = max(-1.0, min(1.0, command))
+    tau = 0.045 if abs(command) < abs(current) else 0.09
+    value = command + (current - command) * math.exp(-dt / tau)
+    return 0.0 if abs(value) < 0.001 else value
+
+
+def _steer(state, bird, yaw, pitch, roll, dt):
+    state.yaw_input = _stick(state.yaw_input, yaw, dt)
+    state.pitch_input = _stick(state.pitch_input, pitch, dt)
+    state.roll_input = _stick(state.roll_input, roll, dt)
+
+    # Pitch around the wing axis, even when vertical or upside down. The
+    # mouse's assisted turn is around world up, independent of manual roll.
+    angle = bird.turn_rate * dt
+    attitude = LQuaterniond()
+    attitude.set_hpr((state.heading_deg, state.pitch_deg, state.roll_deg))
+    delta = LQuaterniond()
+    delta.set_hpr((0, state.pitch_input * angle * 1.2, state.roll_input * angle * 2.1))
+    heading, elevation, bank = (delta * attitude).get_hpr()
+    state.heading_deg = (heading + state.yaw_input * angle) % 360.0
+
+    # Never fight an ongoing loop or roll. With the stick released, take
+    # the shortest way back to wings-level, limiting the recovery rate.
+    assisted_turn = abs(state.yaw_input) > 0.1 and abs(bank) < 70 and abs(elevation) < 65
+    if not state.roll_input and (not state.pitch_input or assisted_turn):
+        error = (-state.yaw_input * 53.0 - bank + 180) % 360 - 180
+        bank += max(-155 * dt, min(155 * dt, error * (1 - math.exp(-5.0 * dt))))
+    if not state.pitch_input and not state.roll_input:
+        trim = 0.0 if state.is_boosting or state.free_flight else -1.2
+        elevation += (trim - elevation) * (1 - math.exp(-1.85 * dt))
+    if not state.is_boosting:
+        # Unpowered pull-ups spend surplus airspeed. Ease out if thrust is
+        # released at a steep angle, without snapping the camera level.
+        available = max(0.0, state.speed - bird.base_speed) * 1.6
+        elevation = min(elevation, max(available, state.pitch_deg - 105.0 * dt))
+    state.pitch_deg = elevation
+    state.roll_deg = (bank + 180) % 360 - 180
+
+
 def step_elytra_physics(
     state: FlightState,
     bird: BirdSpec,
@@ -673,32 +727,27 @@ def step_elytra_physics(
     is_boosting: bool,
     dt: float,
     weather: WeatherSpec | None = None,
+    steer_roll_rate: float = 0.0,
 ) -> None:
     """Advance Elytra-like flight physics and battery consumption by dt seconds."""
     if state.game_over or dt <= 0.0:
         return
 
     dt = min(dt, 0.05)
-    drain = compute_energy_drain_rate(bird, bomb_load, is_boosting)
-    powered_dt = min(dt, state.battery / drain)
-    state.battery = max(0.0, state.battery - drain * dt)
-    state.is_boosting = is_boosting and state.battery > 0.0
-    state.unpowered_seconds += dt - powered_dt
+    # Free flight leaves the selected mission equipment and saved records alone.
+    if state.free_flight:
+        powered_dt = dt
+        payload_sink = battery_drag = 0.0
+    else:
+        drain = compute_energy_drain_rate(bird, bomb_load, is_boosting)
+        powered_dt = min(dt, state.battery / drain)
+        state.battery = max(0.0, state.battery - drain * dt)
+        state.unpowered_seconds += dt - powered_dt
+        payload_sink = bomb_load.mass_sink_penalty
+        battery_drag = battery_cap.weight_drag
+    state.is_boosting = is_boosting and (state.free_flight or state.battery > 0.0)
 
-    # A released stick trims for a shallow glide. A pull-up trades the speed
-    # gained in a dive or boost for altitude until the bird reaches cruise.
-    state.heading_deg = (state.heading_deg + steer_yaw_rate * bird.turn_rate * dt) % 360.0
-    target_pitch = state.pitch_deg + steer_pitch_rate * bird.turn_rate * 0.78 * dt
-    if not state.is_boosting:
-        if steer_pitch_rate == 0.0:
-            target_pitch += (-1.2 - target_pitch) * (1.0 - math.exp(-1.25 * dt))
-        climb_limit = max(0.0, state.speed - bird.base_speed) * 1.6
-        target_pitch = min(target_pitch, climb_limit)
-    state.pitch_deg = max(-72.0, min(68.0, target_pitch))
-
-    # Roll banks naturally with yaw input
-    desired_roll = max(-52.0, min(52.0, -steer_yaw_rate * 42.0))
-    state.roll_deg += (desired_roll - state.roll_deg) * min(1.0, 7.5 * dt)
+    _steer(state, bird, steer_yaw_rate, steer_pitch_rate, steer_roll_rate, dt)
 
     # Turbulence decay + ambient weather jitter
     if state.turbulence_shake > 0.0:
@@ -710,12 +759,15 @@ def step_elytra_physics(
     # Use average airspeed through the dive/pull-up so repeated pitch changes
     # cannot create energy. Do not restore lost airspeed with free thrust.
     entry_speed = state.speed
-    state.speed -= math.sin(pitch_rad) * 28.0 * dt
+    climb = math.sin(pitch_rad)
+    if not state.is_boosting:
+        climb = min(climb, max(0.0, entry_speed - bird.base_speed) / (28.0 * dt))
+    state.speed -= climb * 28.0 * dt
     if is_boosting:
         state.speed += bird.boost_accel * powered_dt
 
     # Drag & bomb/battery mass effect
-    drag_coeff = 0.22 + battery_cap.weight_drag + (bomb_load.mass_sink_penalty * 0.015)
+    drag_coeff = 0.22 + battery_drag + payload_sink * 0.015
     state.speed -= max(0.0, state.speed - bird.base_speed) * drag_coeff * dt
     state.speed = max(bird.min_speed, min(bird.max_speed, state.speed))
 
@@ -723,10 +775,12 @@ def step_elytra_physics(
     cos_p = math.cos(pitch_rad)
     vx = -math.sin(heading_rad) * cos_p * state.speed
     vy = math.cos(heading_rad) * cos_p * state.speed
-    vz = math.sin(pitch_rad) * (entry_speed + state.speed) * 0.5
+    vz = climb * (entry_speed + state.speed) * 0.5
 
     # Sink persists with or without power. Banking uses up some lift.
-    glide_sink = (1.5 + bomb_load.mass_sink_penalty * 0.25) / math.cos(math.radians(state.roll_deg))
+    # Loss of lift stays bounded through a knife-edge or inverted pass.
+    bank_loss = 1.0 - math.cos(math.radians(state.roll_deg))
+    glide_sink = (0.0 if state.free_flight else 1.5 + payload_sink * 0.25) + 2.5 * bank_loss
     if state.is_boosting:
         glide_sink *= 0.2
     vz -= glide_sink
@@ -737,6 +791,8 @@ def step_elytra_physics(
     state.pos[0] += vx * dt
     state.pos[1] += vy * dt
     state.pos[2] += vz * dt
+    state.flight_seconds += dt
+    state.distance_m += math.hypot(vx, vy, vz) * dt
 
     # Ground collision check
     if state.pos[2] <= 6.0:

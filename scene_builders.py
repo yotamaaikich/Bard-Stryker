@@ -833,7 +833,7 @@ def animate_bird_wing_flap(bird_np: NodePath, t_sec: float, spread: float = 1.0,
 # Sleek 3D Passenger Airliner
 # ----------------------------------------------------------------------
 def build_passenger_plane(size: PlaneSizeSpec) -> NodePath:
-    """Build a realistic PA-320L-style passenger airliner."""
+    """Build the twin- or four-engine transport."""
     root = NodePath(f"plane_{size.id}")
     s = size.scale
 
@@ -845,10 +845,10 @@ def build_passenger_plane(size: PlaneSizeSpec) -> NodePath:
 
         return root
 
-    white = (0.94, 0.96, 0.99, 1.0)
-    belly = (0.76, 0.80, 0.86, 1.0)
-    navy = (0.10, 0.26, 0.56, 1.0)
-    stripe = (0.16, 0.48, 0.86, 1.0)
+    white = (0.32, 0.38, 0.44, 1.0)
+    belly = (0.077, 0.094, 0.116, 1.0)
+    navy = (0.029, 0.038, 0.058, 1.0)
+    stripe = (0.84, 0.108, 0.014, 1.0)
     wing_col = (0.84, 0.87, 0.92, 1.0)
     nacelle_col = (0.86, 0.89, 0.93, 1.0)
     silver_lip = (0.76, 0.80, 0.86, 1.0)
@@ -889,14 +889,6 @@ def build_passenger_plane(size: PlaneSizeSpec) -> NodePath:
         scale_z=0.52,
     )
     windshield.reparent_to(root)
-
-    # Row of passenger cabin windows along both left and right sides
-    for side in (-1, 1):
-        for w_i in range(15):
-            wy = (-6.2 + w_i * 1.05) * s
-            win = make_box(f"win_{side}_{w_i}", 0.12 * s, 0.44 * s, 0.52 * s, glass_col)
-            win.set_pos(side * 1.84 * s, wy, 0.48 * s)
-            win.reparent_to(root)
 
     # Swept airfoil main wings + sculpted blended winglets + turbofan engines w/ radial blades
     for side in (-1, 1):

@@ -4,7 +4,13 @@ from __future__ import annotations
 import math
 
 from panda3d.core import LineSegs, Point2, TransparencyAttrib
-from game_logic import compute_energy_drain_rate, estimate_live_strike_prediction, rating_grade_from_score
+from game_logic import (
+    TERRAIN_SPECS,
+    WEATHER_SPECS,
+    compute_energy_drain_rate,
+    estimate_live_strike_prediction,
+    rating_grade_from_score,
+)
 from interface import CLEAR, GOLD, STEEL, WHITE, RIGHT, CENTER, fade, rect, word
 
 ICE = (0.66, 0.878, 0.96, 1.0)
@@ -52,6 +58,10 @@ class GoggleHUD:
         self.run = word(right, font, "", 0, 0.752, 0.036, WHITE, RIGHT, True)
         self.alert = word(root, font, "", 0, 0.683, 0.044, GOLD, CENTER, True)
 
+        self.navigation = left.attach_new_node("free flight")
+        self.heading = word(self.navigation, font, "", 0, -0.774, 0.048, WHITE, shadow=True)
+        word(self.navigation, font, "電力無制限", 0, -0.879, 0.039, STEEL, shadow=True)
+        self.supplies = left = self.left.attach_new_node("battery and hull")
         for i, label in enumerate(("電力", "耐久")):
             z = -0.772 - i * 0.104
             word(left, font, label, 0, z, 0.04, WHITE, shadow=True)
@@ -120,6 +130,10 @@ class GoggleHUD:
         for n in (self.root, self.shade):
             n.show() if visible else n.hide()
 
+    def opacity(self, alpha):
+        self.root.set_alpha_scale(alpha)
+        self.shade.set_alpha_scale(alpha)
+
     def transition(self, value, color=(0.015, 0.021, 0.035)):
         if value <= 0.001:
             self.flash.hide()
@@ -128,6 +142,7 @@ class GoggleHUD:
             self.flash.set_color(*color, min(value, 1.0))
 
     def reset_effects(self):
+        self.opacity(1.0)
         self.letterbox.hide()
         self.transition(0.0)
 
@@ -151,7 +166,31 @@ class GoggleHUD:
             self.stick.hide()
         else:
             self.stick.show()
-        self.subject.setText(f"{target.wave_index:02d}    {target.size.name_jp}   {target.passengers} 名")
+        self.speed.setText(f"{state.speed:.0f}")
+        self.speed.setFg(GOLD if state.is_boosting else WHITE)
+        self.altitude.setText(f"{state.pos[2]:.0f}")
+        if state.free_flight:
+            self.supplies.hide()
+            self.navigation.show()
+            self.bracket.hide()
+            self.range.hide()
+            self.subject.setText(f"自由飛行    {bird.name_en}")
+            self.weather.setText(
+                f"{TERRAIN_SPECS[self.base.free_terrain].name_jp}    "
+                f"{WEATHER_SPECS[self.base.free_weather].name_jp}"
+            )
+            self.heading.setText(f"方位    {round(-state.heading_deg) % 360:03d}°")
+            self.grade.setText(f"飛行時間    {state.flight_time}")
+            self.run.setText(f"飛行距離    {state.distance_m / 1000:.2f} km")
+            self.alert.setText("")
+            self.readout.setText("ブースト" if state.is_boosting else "")
+            self.status.setText("V  視点変更      Esc  一時停止")
+            return
+        self.navigation.hide()
+        self.supplies.show()
+        self.subject.setText(
+            f"{target.wave_index:02d}    {target.size.name_jp}    脱獄犯 {target.passengers} 名"
+        )
         self.weather.setText(
             f"{target.terrain.name_jp}   ×{target.terrain.score_multiplier:.2f}     "
             f"{target.weather.name_jp}   ×{target.weather.score_multiplier:.2f}"
@@ -194,9 +233,6 @@ class GoggleHUD:
         self.hull.set_color(RED if hull < 0.3 else ICE)
         self.battery.setText(f"{state.battery:.0f} / {battery_cap.capacity:.0f} Wh")
         self.integrity.setText(f"{hull * 100:.0f}%")
-        self.speed.setText(f"{state.speed:.0f}")
-        self.speed.setFg(GOLD if state.is_boosting else WHITE)
-        self.altitude.setText(f"{state.pos[2]:.0f}")
         power_alert = "電力残量低下" if energy < 0.2 else ""
         if energy == 0.0:
             power_alert = "電力切れ　滑空中"
@@ -205,7 +241,7 @@ class GoggleHUD:
             _, power, required = estimate_live_strike_prediction(target, bomb_load, state.speed, aimed_part)
             self.readout.setText(f"{aimed_part.name_jp}    {power:.0f} / {required:.0f}")
         else:
-            self.readout.setText(f"旅客機の高度    {target.altitude_m:.0f} m")
+            self.readout.setText(f"輸送機の高度    {target.altitude_m:.0f} m")
         if energy == 0.0:
             self.status.setText(f"無動力滑空   {state.unpowered_seconds:.1f} 秒      ブースト不可")
         elif state.is_boosting:
@@ -215,4 +251,4 @@ class GoggleHUD:
             drain = compute_energy_drain_rate(bird, bomb_load, False)
             self.status.setText(f"消費電力    {drain:.2f} Wh/s")
         else:
-            self.status.setText("左長押しでブースト      右クリックで通過")
+            self.status.setText("左長押し・Space  ブースト      右クリック  通過")

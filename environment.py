@@ -64,6 +64,7 @@ BACK = (
     """#version 130
 uniform sampler2D plate;
 uniform float aspect;
+uniform float opacity;
 in vec3 ray;
 in vec2 uv;
 """
@@ -81,7 +82,7 @@ void main() {
     c *= 0.66 + 0.34*smoothstep(0.0,0.22,uv.y);
     vec2 floorPos=vec2(-.47,-4.45)-1.41*ray.xy/min(ray.z,-.0001);
     c*=1.-.83*exp(-max(0.,length(floorPos)-1.14)*5.6);
-    gl_FragColor = vec4(linearLight(c),1.0);
+    gl_FragColor = vec4(linearLight(c),opacity);
 }
 """
 )
@@ -169,6 +170,7 @@ METAL = (
 in vec3 local;
 uniform sampler2D plate;
 uniform float heading;
+uniform float contact;
 """
     + COLOR
     + """
@@ -200,9 +202,9 @@ void main() {
         c=mix(c,vec3(0.04),line(bolt,0.,0.019));
         c+=blue*line(bolt,0.021,0.003)*gloss;
         vec2 q=mat2(cos(heading),-sin(heading),sin(heading),cos(heading))*p;
-        c*=1.-0.81*exp(-dot(q*vec2(2.75,1.85),q*vec2(2.75,1.85)));
+        c*=1.-0.81*contact*exp(-dot(q*vec2(2.75,1.85),q*vec2(2.75,1.85)));
         vec2 foot=vec2(abs(q.x)-0.12,q.y-0.04)*vec2(11.,6.);
-        c*=1.-0.9*exp(-dot(foot,foot));
+        c*=1.-0.9*contact*exp(-dot(foot,foot));
         c+=blue*0.60*gloss*line(r,1.115,0.006);
     } else {
         c*=0.47+0.85*gloss;
@@ -250,6 +252,7 @@ def turntable():
     result = NodePath(node)
     result.set_shader(shader(METAL_VERT, METAL), 10)
     result.set_shader_input("plate", texture("hangar"))
+    result.set_shader_input("contact", 1.0)
     return result
 
 
@@ -258,6 +261,7 @@ class Hangar:
         self.root = parent.attach_new_node("hangar")
         self.back = screen(self.root, "maintenance bay", BACK)
         self.back.set_shader_input("plate", texture("hangar"))
+        self.back.set_shader_input("opacity", 1.0)
         self.stage = self.root.attach_new_node("stage")
         self.table = turntable()
         self.table.reparent_to(self.stage)
