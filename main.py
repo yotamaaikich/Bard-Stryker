@@ -23,7 +23,7 @@ import simplepbr
 import airframe
 from interface import Interface, WIDTH, load_font, rect, fade, word, WHITE, STEEL, GOLD, HAIR, RIGHT, CENTER
 from environment import Hangar, WEATHER, build_sky, build_rain, apply_finish
-from takeoff import Takeoff, follow_camera, smooth
+from takeoff import ChaseMotion, Takeoff, follow_camera, smooth
 from flight_ground import Terrain
 from flight_input import FlightInput
 from impact_fx import ExplosionEffect
@@ -381,6 +381,7 @@ class BirdStrikerApp(ShowBase):
         self.chase_bird_np.set_scale(self.bay.bird.get_sx())
         self.chase_bird_np.set_pos(*self.state.pos)
         self.chase_bird_np.set_hpr(self.state.heading_deg, self.state.pitch_deg, self.state.roll_deg)
+        self.chase_motion = ChaseMotion()
         self.wing_fx = WingEffects(self.chase_bird_np, bird.id, self.world_root)
 
         self.bay.root.hide()
@@ -726,17 +727,21 @@ class BirdStrikerApp(ShowBase):
         self.view_mix = max(0.0, min(1.0, self.view_mix + (dt if self.third_person else -dt) / 0.9))
         amount = smooth(self.view_mix)
         position = Vec3(*state.pos)
-        shake = state.turbulence_shake
-        if shake > 0.02:
-            position.x += self.rng.uniform(-shake, shake) * 0.55
-            position.z += self.rng.uniform(-shake, shake) * 0.55
         follow_camera(
             self.cam,
             self.chase_bird_np,
             position,
             (state.heading_deg, state.pitch_deg, state.roll_deg),
             amount,
+            self.chase_motion,
+            dt,
+            state.is_boosting,
         )
+        # Camera shake must never move the wingtip history.
+        shake = state.turbulence_shake
+        if shake > 0.02:
+            self.cam.set_x(self.cam.get_x() + self.rng.uniform(-shake, shake) * 0.55)
+            self.cam.set_z(self.cam.get_z() + self.rng.uniform(-shake, shake) * 0.55)
         self.wing_fx.update(state, dt)
         target_fov = (92.0 if state.is_boosting else 78.0) - 12 * amount
         fov = self.camLens.get_fov()[0]

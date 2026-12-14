@@ -96,7 +96,7 @@ void main(){
     vec3 across=cross(p3d_Normal,camera_world_position-p3d_Vertex.xyz);
     across/=max(length(across),.00001);
     vec4 v=p3d_Vertex;
-    v.xyz+=across*wing*(.027+.31*age);
+    v.xyz+=across*wing*(.029+.47*age);
     ribbon=vec3(wing,age,abs(p3d_MultiTexCoord0.x)-1.);
     gl_Position=p3d_ModelViewProjectionMatrix*v;
 }
@@ -106,23 +106,28 @@ TRAIL_FRAG = """#version 130
 in vec3 ribbon;
 void main(){
     float x=abs(ribbon.x);
-    float density=.72*exp(-x*x*14.)+.28*(1.-smoothstep(.15,1.,x));
-    float alpha=density*pow(max(0.,1.-ribbon.y),1.65)*ribbon.z;
-    gl_FragColor=vec4(.98,1.04,1.18,alpha*.82);
+    float density=.60*exp(-x*x*12.)+.40*(1.-smoothstep(.08,1.,x));
+    float alpha=density*pow(max(0.,1.-ribbon.y),2.)*ribbon.z;
+    gl_FragColor=vec4(.92,.99,1.12,alpha*.74);
 }
 """
 
 
 class Condensation:
-    LIFE = 1.35
-    COUNT = 96
+    LIFE = 1.65
+    COUNT = 120
+    SAMPLE_INTERVAL = LIFE / (COUNT - 2)  # Reserve space for the live tip and oldest endpoint.
+    # Allow extra vertices near the camera even at 20 fps and top speed.
+    EXTRA = 64
+    DETAIL_LENGTH = 24.0
 
     def __init__(self, world):
         self.samples = deque(maxlen=self.COUNT)
         self.data = GeomVertexData("vapor", GeomVertexFormat.get_v3n3t2(), Geom.UH_dynamic)
-        self.data.set_num_rows(2 * self.COUNT)
+        rows = 2 * (self.COUNT + self.EXTRA)
+        self.data.set_num_rows(rows)
         strip = GeomTristrips(Geom.UH_static)
-        strip.add_next_vertices(2 * self.COUNT)
+        strip.add_next_vertices(rows)
         strip.close_primitive()
         geom = Geom(self.data)
         geom.add_primitive(strip)
@@ -139,28 +144,73 @@ class Condensation:
         self.node.set_two_sided(True)
         self.node.hide()
 
-    def update(self, tip, seconds, active):
+    def _curve(self, seconds):
+        """Interpolate real wingtip positions in time, newest point first."""
+        path = []
+        length = 0.0
+        last = len(self.samples) - 1
+        for i, (born, p, strength, drift) in enumerate(self.samples):
+            age = seconds - born
+            path.append((p, age, strength, drift))
+            if i == last or length >= self.DETAIL_LENGTH:
+                continue
+            end, q, end_strength, end_drift = self.samples[i + 1]
+            chord = q - p
+            size = chord.length()
+            extra = int(min(size, self.DETAIL_LENGTH - length) * self.EXTRA / self.DETAIL_LENGTH)
+            length += size
+            if not extra:
+                continue
+            # Time-scaled Hermite tangents prevent corners when frames are
+            # unevenly spaced. Extrapolate the live end from the last turn.
+            before, start = self.samples[max(0, i - 1)][:2]
+            after, finish = self.samples[min(last, i + 2)][:2]
+            span = born - end
+            v0 = (q - start) * (span / (before - end))
+            v1 = (finish - p) * (span / (born - after))
+            if i == 0:
+                v0 = chord * 2 - v1
+            for j in range(1, extra + 1):
+                t = j / (extra + 1)
+                mid = p + chord * (t * t * (3 - 2 * t)) + (v0 * (1 - t) - v1 * t) * (t * (1 - t))
+                flow = drift + (end_drift - drift) * t
+                path.append((mid, age + t * span, strength + t * (end_strength - strength), flow))
+
+        # Each section settles in the downwash it was born in. Never rotate
+        # the accumulated wake to match the bird's current bank or camera.
+        return [
+            (p + drift * (0.92 * (1 - math.exp(-34 * age)) + 0.32 * age), age / self.LIFE, strength)
+            for p, age, strength, drift in path
+        ]
+
+    def update(self, tip, seconds, strength, drift):
+        if self.samples and seconds < self.samples[0][0]:
+            self.samples.clear()
         while self.samples and seconds - self.samples[-1][0] > self.LIFE:
             self.samples.pop()
-        if active or self.samples:
-            if len(self.samples) > 1 and seconds - self.samples[1][0] < self.LIFE / (self.COUNT - 1):
+        if strength or self.samples:
+            # Refresh the live tip every frame, but keep the same trail
+            # duration at high frame rates.
+            if self.samples and seconds == self.samples[0][0]:
                 self.samples.popleft()
-            self.samples.appendleft((seconds, Point3(tip), float(active)))
+            elif len(self.samples) > 1 and self.samples[0][0] - self.samples[1][0] < self.SAMPLE_INTERVAL:
+                self.samples.popleft()
+            self.samples.appendleft((seconds, Point3(tip), strength, Vec3(drift)))
         if len(self.samples) < 2 or not any(s[2] for s in self.samples):
-            if not active:
+            if not strength:
                 self.samples.clear()
             self.node.hide()
             return
 
         points = array("f")
-        last = len(self.samples) - 1
-        for i, (born, point, strength) in enumerate(self.samples):
-            age = (seconds - born) / self.LIFE
-            axis = self.samples[max(0, i - 1)][1] - self.samples[min(last, i + 1)][1]
+        path = self._curve(seconds)
+        last = len(path) - 1
+        for i, (point, age, strength) in enumerate(path):
+            axis = path[max(0, i - 1)][0] - path[min(last, i + 1)][0]
             for edge in (-1, 1):
                 points.extend((*point, *axis, edge * (1 + strength), age))
         # Degenerate triangles fill the unused tail of the persistent buffer.
-        points.extend(points[-8:] * (2 * (self.COUNT - len(self.samples))))
+        points.extend(points[-8:] * (2 * (self.COUNT + self.EXTRA - len(path))))
         self.data.modify_array(0).modify_handle().set_data(points.tobytes())
         self.node.show()
 
@@ -178,6 +228,7 @@ class WingEffects:
         self.flames.set_bin("transparent", 24)
         self.flames.set_transparency(TransparencyAttrib.M_alpha)
         self.power = 0.0
+        self.vapor = 0.0
         self.trails = []
         tip, run = WINGS[species]
         self.flames.set_shader_input("back", Vec3(*(p[1] for p in run)))
@@ -224,9 +275,18 @@ class WingEffects:
     def update(self, state, dt):
         power = self.power + (float(state.is_boosting) - self.power) * (1.0 - math.exp(-dt * 13.0))
         self.set_power(power if power > 0.008 else 0.0, state.flight_seconds)
-        active = state.is_boosting or state.pitch_input > 0.65
+        load = max(abs(state.pitch_input), abs(state.roll_input), abs(state.yaw_input) * 1.5)
+        strength = max(self.power, min(1.0, (load - 0.16) / 0.49))
+        self.vapor = max(strength, self.vapor * math.exp(-dt / 0.14))
+        if self.vapor < 0.008:
+            self.vapor = 0.0
+        orientation = self.bird.get_quat(self.world)
         for tip, trail in self.trails:
-            trail.update(self.world.get_relative_point(self.bird, tip), state.flight_seconds, active)
+            # The two tip vortices curl down and in towards the fuselage.
+            drift = -orientation.get_up() - orientation.get_right() * math.copysign(0.38, tip.x)
+            trail.update(
+                self.world.get_relative_point(self.bird, tip), state.flight_seconds, self.vapor, drift
+            )
 
     def destroy(self):
         for _, trail in self.trails:

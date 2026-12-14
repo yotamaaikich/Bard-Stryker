@@ -16,18 +16,67 @@ def smooth(x):
     return x * x * (3.0 - 2.0 * x)
 
 
-def follow_camera(cam, bird, eye, hpr, amount):
+class ChaseMotion:
+    """Secondary motion for the airframe and the third-person camera."""
+
+    def __init__(self):
+        self.previous = None
+        self.rate = Vec3(0)
+        self.pullback = 0.0
+
+    def update(self, attitude, boosting, dt):
+        # Resolve the actual change of direction about the bird's local axes.
+        # Heading and bank both wrap by 180 degrees when crossing vertical.
+        if self.previous is not None and dt > 0:
+            delta = attitude * self.previous.conjugate()
+            forward = delta.get_forward()
+            rates = Vec3(forward.x / 1.25, forward.z / 1.6, -delta.get_right().z / 3.0) / dt
+            rates = Vec3(*(max(-1.0, min(1.0, r)) for r in rates))
+            self.rate += (rates - self.rate) * (1 - math.exp(-dt / 0.115))
+        self.previous = Quat(attitude)
+        turn, pull, spin = self.rate
+        activity = math.hypot(turn, pull, spin * 0.72)
+        target = min(7.0, 7.5 * activity + (2.0 if boosting else 0.0))
+        self.pullback += (target - self.pullback) * (1 - math.exp(-dt / 0.32))
+
+    def pose(self, attitude, amount):
+        turn, pull, spin = self.rate
+        # The airframe banks into the turn and pitches up against the load.
+        # A slight wing dip reverses as the bird comes down the other side.
+        lean = 5 * turn - 4.5 * pull * attitude.get_forward().z
+        body = Quat()
+        body.set_hpr((-3 * turn, 6 * pull, lean))
+        chase = Quat()
+        chase.set_hpr((6 * turn * amount, 2 * pull * amount, -(15 * turn + 21 * spin) * amount))
+        return body * attitude, chase * attitude
+
+
+def follow_camera(cam, bird, eye, hpr, amount, motion=None, dt=0.0, boosting=False):
     """Lift the camera over the bird's shoulders on the way to eye level."""
     q = Quat()
     q.set_hpr(hpr)
+    body = chase = q
+    lift = 1.58 * amount + 1.2 * math.sin(math.pi * amount) ** 0.75
+    if motion is not None:
+        motion.update(q, boosting, dt)
+        body, chase = motion.pose(q, amount)
+        # Rise clear of the head before retreating. Moving the bird during a
+        # view switch would leave a kink in both world-space ribbons.
+        travel = amount * amount
+        distance = (6.5 + motion.pullback) * travel
+        lift += motion.pullback * 0.16 * travel
+        bird.set_pos(eye)
+        visible = amount > 0.26
+    else:
+        distance = 6.5 * amount
+        bird.set_pos(eye + q.xform(Vec3(0, -1.55 * (1 - amount), 0)))
+        visible = amount > 0.09
     down = Quat()
     down.set_hpr((0, CHASE_PITCH * amount, 0))
-    lift = 1.58 * amount + 1.2 * math.sin(math.pi * amount) ** 0.75
-    cam.set_pos(eye + q.xform(Vec3(0, -6.5 * amount, lift)))
-    cam.set_quat(down * q)
-    bird.set_pos(eye + q.xform(Vec3(0, -1.55 * (1 - amount), 0)))
-    bird.set_quat(q)
-    if amount > 0.09:
+    cam.set_pos(eye + chase.xform(Vec3(0, -distance, lift)))
+    cam.set_quat(down * chase)
+    bird.set_quat(body)
+    if visible:
         bird.show()
     else:
         bird.hide()

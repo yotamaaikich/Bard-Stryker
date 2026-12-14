@@ -12,6 +12,11 @@ from panda3d.core import (
     LQuaterniond,
     MouseWatcher,
     NodePath,
+    PerspectiveLens,
+    Point2,
+    Quat,
+    Vec2,
+    Vec3,
     VirtualMouse,
     WindowProperties,
 )
@@ -513,6 +518,84 @@ def test_buildings_clear_the_road_and_balconies_fit_their_block():
                 assert right[0] - right[1] > lot.x + lot.w / 2 + overhang
                 assert bottom[0] + bottom[1] < lot.y - lot.d / 2 - overhang
                 assert top[0] - top[1] > lot.y + lot.d / 2 + overhang
+
+
+def test_chase_bank_settles_without_affecting_first_person():
+    from takeoff import ChaseMotion, follow_camera
+
+    world = NodePath("flight")
+    cam, bird = world.attach_new_node("camera"), world.attach_new_node("bird")
+    eye = Vec3(5, 10, 160)
+    for side in (-1, 1):
+        motion = ChaseMotion()
+        for frame in range(61):
+            hpr = (side * frame * 0.75, 0, 0)
+            follow_camera(cam, bird, eye, hpr, 1, motion, 1 / 60)
+        bank = side * bird.get_quat(cam).get_right().z
+        assert 0.12 < bank < 0.35
+        follow_camera(cam, bird, eye, hpr, 1, motion, 1 / 60)
+        assert 0.7 * bank < side * bird.get_quat(cam).get_right().z < bank
+        follow_camera(cam, bird, eye, hpr, 0, motion, 1 / 60)
+        assert bird.is_hidden() and bird.get_pos() == eye == cam.get_pos()
+        assert (cam.get_hpr() - Vec3(*hpr)).length() < 0.001
+        for _ in range(120):
+            follow_camera(cam, bird, eye, hpr, 1, motion, 1 / 60)
+        assert abs(bird.get_quat(cam).get_right().z) < 0.001 and motion.pullback < 0.05
+
+    motion = ChaseMotion()
+    for angle in range(0, 361, 2):
+        q = Quat()
+        q.set_hpr((0, angle, 0))
+        previous = cam.get_quat()
+        follow_camera(cam, bird, eye, q.get_hpr(), 1, motion, 1 / 45)
+        if angle:
+            assert abs(previous.dot(cam.get_quat())) > 0.999
+        if angle in (90, 270):
+            assert bird.get_quat(cam).get_right().z * (1 if angle == 90 else -1) > 0.05
+
+
+def test_both_wakes_curve_on_screen_in_a_turn_and_loop():
+    from takeoff import ChaseMotion, follow_camera
+    from wing_fx import WingEffects
+
+    spec = BIRD_SPECS[0]
+    for fps in (30, 120):
+        for yaw, pitch in ((0.52, 0), (0, 1)):
+            world = NodePath("flight")
+            cam, bird = world.attach_new_node("camera"), world.attach_new_node("bird")
+            motion, fx = ChaseMotion(), WingEffects(bird, spec.id, world)
+            state = FlightState(speed=spec.base_speed, pitch_deg=0, free_flight=True)
+            dt = 1 / fps
+            for _ in range(2 * fps):
+                step_elytra_physics(
+                    state, spec, BOMB_LOAD_SPECS[1], BATTERY_CAP_SPECS[1], yaw, pitch, False, dt
+                )
+                hpr = (state.heading_deg, state.pitch_deg, state.roll_deg)
+                follow_camera(cam, bird, Vec3(*state.pos), hpr, 1, motion, dt, state.is_boosting)
+                fx.update(state, dt)
+            fx.update(state, 0)  # Same simulation timestamp during a view update.
+            lens = PerspectiveLens()
+            lens.set_aspect_ratio(16 / 9)
+            lens.set_fov(80 if state.is_boosting else 66)
+            for tip, trail in fx.trails:
+                assert not trail.node.is_hidden()
+                assert state.flight_seconds - trail.samples[-1][0] > 1.55
+                path = trail._curve(state.flight_seconds)
+                assert path[0][0] == world.get_relative_point(bird, tip)
+                assert len(path) <= trail.COUNT + trail.EXTRA
+                # A curved world path can still look straight from behind.
+                # Measure the bow of the visible portion in a 1280x720 frame.
+                points = []
+                for position, _, _ in path:
+                    p = Point2()
+                    if not lens.project(cam.get_relative_point(world, position), p):
+                        break
+                    points.append(Point2(p.x * 640, p.y * 360))
+                assert len(points) >= 6
+                chord = points[-1] - points[0]
+                normal = Vec2(-chord.y, chord.x).normalized()
+                assert max(abs(normal.dot(p - points[0])) for p in points) > 8
+            fx.destroy()
 
 
 def test_wings_lock_and_tip_trails_stay_in_world_space():
