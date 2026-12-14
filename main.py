@@ -32,7 +32,8 @@ from game_logic import (
     BIRD_SPECS,
     BOMB_LOAD_SPECS,
     HIT_PART_SPECS,
-    WEATHER_SPECS,
+    FLIGHT_TERRAIN,
+    FLIGHT_WEATHER,
     BatteryCapSpec,
     BirdSpec,
     BombLoadSpec,
@@ -49,7 +50,8 @@ from game_logic import (
     step_elytra_physics,
 )
 from hud_overlay import GoggleHUD
-from scene_builders import animate_bird_wing_flap, build_mechanical_bird, build_passenger_plane
+from scene_builders import build_mechanical_bird, build_passenger_plane
+from wing_fx import WingEffects
 
 
 class BirdStrikerApp(ShowBase):
@@ -80,9 +82,7 @@ class BirdStrikerApp(ShowBase):
         self.battery_idx = 1
         self.invert_y = False
         self.sensitivity = 1
-        self.free_terrain = "MOUNTAIN"
-        self.free_weather = "CLEAR"
-        self.weather = WEATHER_SPECS["CLEAR"]
+        self.weather = FLIGHT_WEATHER
         self.third_person = False
         self.view_mix = 0.0
         self.takeoff = None
@@ -112,6 +112,7 @@ class BirdStrikerApp(ShowBase):
 
         # 3D nodes
         self.chase_bird_np: NodePath | None = None
+        self.wing_fx: WingEffects | None = None
         self.explosion_fx: ExplosionEffect | None = None
         self.world_root = self.render.attach_new_node("world_root")
         self.terrain: Terrain | None = None
@@ -308,6 +309,9 @@ class BirdStrikerApp(ShowBase):
         if self.takeoff is not None:
             self.takeoff.destroy()
             self.takeoff = None
+        if self.wing_fx is not None:
+            self.wing_fx.destroy()
+            self.wing_fx = None
         if self.chase_bird_np is not None:
             self.chase_bird_np.remove_node()
             self.chase_bird_np = None
@@ -348,7 +352,7 @@ class BirdStrikerApp(ShowBase):
         bird = self.selected_bird
         bat = self.selected_battery
         self._clear_flight()
-        self.controls.capture(True)
+        self.controls.begin_flight()
         self.hud.reset_effects()
         self.hud.set_visible(False)
         self.hangar_ui.hide()
@@ -358,8 +362,6 @@ class BirdStrikerApp(ShowBase):
         self.wave_index = 0
         self.pending_result = None
         self.is_boosting = False
-        self.wing_cycles = 0.0
-        self.wing_effort = 0.0
         self.state = FlightState(
             free_flight=free_flight,
             pos=[0.0, 0.0, 410.0 if free_flight else 235.0],
@@ -379,12 +381,12 @@ class BirdStrikerApp(ShowBase):
         self.chase_bird_np.set_scale(self.bay.bird.get_sx())
         self.chase_bird_np.set_pos(*self.state.pos)
         self.chase_bird_np.set_hpr(self.state.heading_deg, self.state.pitch_deg, self.state.roll_deg)
+        self.wing_fx = WingEffects(self.chase_bird_np, bird.id, self.world_root)
 
         self.bay.root.hide()
         self.world_root.show()
-        if free_flight:
-            self._set_environment(self.free_terrain, self.free_weather)
-        else:
+        self._set_environment()
+        if not free_flight:
             self._spawn_next_target()
 
         if skip_transition:
@@ -403,7 +405,6 @@ class BirdStrikerApp(ShowBase):
         if self.chase_bird_np is not None:
             self.chase_bird_np.hide()
         self.world_root.show()
-        self.controls.recenter()
         self._light_scene(self.weather.id)
         if self.rain_np:
             self.rain_np.set_shader_input("wet", WEATHER[self.weather.id][1])
@@ -446,13 +447,12 @@ class BirdStrikerApp(ShowBase):
         self.target_np.set_h(self.target.heading_deg)
         airframe.paint(self.target_np, self.target.size, self.target.weather.id)
         airframe.pose(self.target_np, self.render)
-        self._set_environment(self.target.terrain.id, self.target.weather.id)
 
-    def _set_environment(self, region, weather):
-        self.weather = WEATHER_SPECS[weather]
+    def _set_environment(self):
+        weather = self.weather.id
         if self.terrain:
             self.terrain.destroy()
-        self.terrain = Terrain(self.world_root, region, weather, self.state.pos)
+        self.terrain = Terrain(self.world_root, FLIGHT_TERRAIN.id, weather, self.state.pos)
         if self.cloud_np:
             self.cloud_np.remove_node()
         self.cloud_np = build_sky(self.world_root, weather)
@@ -559,6 +559,8 @@ class BirdStrikerApp(ShowBase):
             return
 
         self.mode = "IMPACT_SEQUENCE"
+        self.wing_fx.destroy()
+        self.wing_fx = None
         self.impact_t = 0.0
         self.hud.set_visible(False)
         self.hud.letterbox.show()
@@ -728,15 +730,6 @@ class BirdStrikerApp(ShowBase):
         if shake > 0.02:
             position.x += self.rng.uniform(-shake, shake) * 0.55
             position.z += self.rng.uniform(-shake, shake) * 0.55
-        if amount > 0:
-            # Integrate the beat phase so easing off boost never resets a stroke.
-            effort = float(state.is_boosting)
-            self.wing_effort += (effort - self.wing_effort) * (1 - math.exp(-6.5 * dt))
-            beat_hz = {"eagle": 1.75, "falcon": 2.3, "swallow": 2.8}[self.selected_bird.id]
-            self.wing_cycles += dt * (0.38 + (beat_hz - 0.38) * self.wing_effort)
-            animate_bird_wing_flap(
-                self.chase_bird_np, self.wing_cycles, spread=0.075 + 0.545 * self.wing_effort, flap_hz=1.0
-            )
         follow_camera(
             self.cam,
             self.chase_bird_np,
@@ -744,6 +737,7 @@ class BirdStrikerApp(ShowBase):
             (state.heading_deg, state.pitch_deg, state.roll_deg),
             amount,
         )
+        self.wing_fx.update(state, dt)
         target_fov = (92.0 if state.is_boosting else 78.0) - 12 * amount
         fov = self.camLens.get_fov()[0]
         self.camLens.set_fov(fov + (target_fov - fov) * (1.0 - math.exp(-7.0 * dt)))
@@ -819,7 +813,6 @@ class BirdStrikerApp(ShowBase):
             return task.cont
 
         if self.mode == "GOGGLE_TRANSITION":
-            self.controls.recenter()
             self._update_transition(dt)
             return task.cont
 
@@ -841,7 +834,7 @@ class BirdStrikerApp(ShowBase):
                 self.alert_msg = ""
 
         yaw_rate, pitch_rate, roll_rate, space, mouse_norm = self.controls.read(
-            self.mouseWatcherNode, dt, self.sensitivity, self.invert_y
+            self.mouseWatcherNode, self.sensitivity, self.invert_y
         )
         prev_pos = list(self.state.pos)
 

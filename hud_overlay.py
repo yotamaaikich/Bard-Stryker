@@ -5,8 +5,8 @@ import math
 
 from panda3d.core import LineSegs, Point2, TransparencyAttrib
 from game_logic import (
-    TERRAIN_SPECS,
-    WEATHER_SPECS,
+    FLIGHT_TERRAIN,
+    FLIGHT_WEATHER,
     compute_energy_drain_rate,
     estimate_live_strike_prediction,
     rating_grade_from_score,
@@ -175,15 +175,12 @@ class GoggleHUD:
             self.bracket.hide()
             self.range.hide()
             self.subject.setText(f"自由飛行    {bird.name_en}")
-            self.weather.setText(
-                f"{TERRAIN_SPECS[self.base.free_terrain].name_jp}    "
-                f"{WEATHER_SPECS[self.base.free_weather].name_jp}"
-            )
+            self.weather.setText(f"{FLIGHT_TERRAIN.name_jp}    {FLIGHT_WEATHER.name_jp}")
             self.heading.setText(f"方位    {round(-state.heading_deg) % 360:03d}°")
             self.grade.setText(f"飛行時間    {state.flight_time}")
             self.run.setText(f"飛行距離    {state.distance_m / 1000:.2f} km")
             self.alert.setText("")
-            self.readout.setText("ブースト" if state.is_boosting else "")
+            self.readout.setText("自動ブースト" if state.auto_boost else "ブースト" if state.is_boosting else "")
             self.status.setText("V  視点変更      Esc  一時停止")
             return
         self.navigation.hide()
@@ -246,7 +243,8 @@ class GoggleHUD:
             self.status.setText(f"無動力滑空   {state.unpowered_seconds:.1f} 秒      ブースト不可")
         elif state.is_boosting:
             drain = compute_energy_drain_rate(bird, bomb_load, True)
-            self.status.setText(f"ブースト残り    約 {state.battery / drain:.1f} 秒")
+            label = "自動ブースト" if state.auto_boost else "ブースト"
+            self.status.setText(f"{label}残り    約 {state.battery / drain:.1f} 秒")
         elif energy < 0.2:
             drain = compute_energy_drain_rate(bird, bomb_load, False)
             self.status.setText(f"消費電力    {drain:.2f} Wh/s")

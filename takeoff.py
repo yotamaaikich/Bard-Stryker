@@ -25,9 +25,9 @@ def follow_camera(cam, bird, eye, hpr, amount):
     lift = 1.58 * amount + 1.2 * math.sin(math.pi * amount) ** 0.75
     cam.set_pos(eye + q.xform(Vec3(0, -6.5 * amount, lift)))
     cam.set_quat(down * q)
+    bird.set_pos(eye + q.xform(Vec3(0, -1.55 * (1 - amount), 0)))
+    bird.set_quat(q)
     if amount > 0.09:
-        bird.set_pos(eye + q.xform(Vec3(0, -1.55 * (1 - amount), 0)))
-        bird.set_quat(q)
         bird.show()
     else:
         bird.hide()
@@ -214,6 +214,7 @@ class Takeoff:
         self.cam = app.cam
         self.lens = app.camLens
         self.bird = app.chase_bird_np
+        self.effects = app.wing_fx
         self.state = app.state
         bay = app.bay
         self.start_h = -bay.bird.get_h()
@@ -225,6 +226,7 @@ class Takeoff:
         self.table = bay.table.copy_to(self.room)
         self.table.set_bin("fixed", 6)
         self.bird.set_bin("fixed", 7)
+        self.effects.flames.set_bin("fixed", 8)
         self.back = bay.back.copy_to(self.room)
         self.back.set_bin("fixed", 4)
         self.back.set_transparency(TransparencyAttrib.M_alpha)
@@ -277,42 +279,31 @@ class Takeoff:
                     self.panels.append(self.bird.find("**/" + prefix + suffix))
 
     def _travel(self, t):
-        # The kick supplies the initial speed. The two wingbeats bring the
-        # bird to cruise as the camera crosses the threshold.
+        # The initial kick and a short burn bring the bird to cruise.
         dt = max(0.0, t - self.LIFTOFF)
         u = min(1.0, dt / 2)
         return 3.0 * dt + (self.state.speed - 3.0) * (2 * u**3 - u**4 + max(0.0, dt - 2))
 
     def _wings(self, t):
-        # Shoulder leads the wrist. First deep downstroke, one recovery
-        # stroke, then spread out into a glide. Feather rows fan across the
-        # chord as the two full-length spars unfold from beside the body.
-        lift = smooth((t - 0.9) / 0.5)
-        reach = smooth((t - 0.93) / 0.54)
+        # One mechanical deployment. Both spars lock before ignition.
+        lift = smooth((t - 0.84) / 0.44)
+        reach = smooth((t - 0.88) / 0.46)
         spread = smooth((t - 0.76) / 0.48)
-
-        def stroke(phase):
-            return (
-                47 * smooth((phase - 0.9) / 0.5)
-                - 71 * smooth((phase - 1.40) / 0.33)
-                + 58 * smooth((phase - 1.73) / 0.31)
-                - 54 * smooth((phase - 2.04) / 0.29)
-                + 32 * smooth((phase - 2.33) / 0.43)
-                - 11 * smooth((phase - 2.76) / 0.48)
-            )
-
+        if reach < 1:
+            self.effects.drive.hide()
+        else:
+            self.effects.drive.show()
+            fuel = smooth((t - 1.34) / 0.27) * (1 - smooth((t - 2.81) / 0.67))
+            self.effects.set_power(fuel, t)
         for panel in self.panels:
             panel.set_sy(0.042 + 0.958 * spread)
         for side, shoulder, elbow, root, wrist in self.joints:
             shoulder.set_x(root.x * (0.55 + 0.45 * spread))
             elbow.set_y(wrist.y * (0.042 + 0.958 * spread))
-            angle = stroke(t)
-            sweep = (-94 + 21 * spread) * (1 - lift) - 5 * math.sin(t * 6.2) * lift * (
-                1 - smooth((t - 2.1) / 0.82)
-            )
-            shoulder.set_hpr(side * sweep, 12 * (1 - lift), -side * (angle - 10 * (1 - lift)))
+            sweep = (-94 + 21 * spread) * (1 - lift)
+            shoulder.set_hpr(side * sweep, 12 * (1 - lift), side * 10 * (1 - lift))
             tip_sweep = 87 * (1 - reach) - 34 * math.sin(reach * math.pi)
-            tip_lift = 3 * (1 - reach) + 0.82 * stroke(t - 0.105) * reach
+            tip_lift = 3 * (1 - reach)
             elbow.set_hpr(self.bird, side * tip_sweep, 0, -side * tip_lift)
         fan = smooth((t - 0.9) / 0.46) - smooth((t - 1.78) / 1.25)
         for feather, base in self.tail:
@@ -347,7 +338,7 @@ class Takeoff:
             self.head.set_pos(self.neck - self.head.get_quat().xform(self.neck))
         bank = 3.8 * (smooth(fly / 0.64) - smooth((fly - 0.64) / 0.77))
         height = (self.height + rise) * self.scale
-        height += (3.8 - height) * climb + 0.105 * math.sin(fly * 9.4) * tuck * (1 - settle)
+        height += (3.8 - height) * climb
         eye = self.room.get_pos() + Vec3(0, travel + forward * self.scale * (1 - tuck), height)
         self.table.set_shader_input("heading", 0.0)
         self.table.set_shader_input("contact", 1.0 - smooth(fly / 0.17))
@@ -382,9 +373,12 @@ class Takeoff:
 
     def destroy(self):
         self.lamps.set_h(0)
+        self.effects.drive.show()
+        self.effects.set_power(0., 0.)
         if self.head:
             self.head.set_pos_hpr(0, 0, 0, 0, 0, 0)
         self.bird.clear_bin()
+        self.effects.flames.set_bin("transparent", 24)
         self.gear.root.remove_node()
         self.fold.remove_node()
         self.room.remove_node()

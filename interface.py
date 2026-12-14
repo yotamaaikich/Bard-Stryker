@@ -21,8 +21,8 @@ from game_logic import (
     BATTERY_CAP_SPECS,
     BIRD_SPECS,
     BOMB_LOAD_SPECS,
-    TERRAIN_SPECS,
-    WEATHER_SPECS,
+    FLIGHT_TERRAIN,
+    FLIGHT_WEATHER,
     compute_energy_drain_rate,
 )
 
@@ -233,10 +233,9 @@ class Interface:
             True,
         )
 
-    def _cycle_free(self, name, choices, direction):
+    def _cycle_free(self, direction):
         a = self.app
-        value = (choices.index(getattr(a, name)) + direction) % len(choices)
-        setattr(a, name, choices[value])
+        a.bird_idx = (a.bird_idx + direction) % len(BIRD_SPECS)
         a.bay.select(a.selected_bird, 0)
         self.hangar()
 
@@ -245,30 +244,30 @@ class Interface:
         word(root, self.jp, "自由飛行", x, 0.638, 0.093)
         rect(root, x, 0.546, w, 0.005, GOLD)
         word(root, self.jp, "電力無制限     輸送機・採点なし", x, 0.435, 0.043, STEEL)
-        rows = (
-            ("機体", "bird_idx", tuple(range(len(BIRD_SPECS))), a.selected_bird.name_jp),
-            ("地形", "free_terrain", tuple(TERRAIN_SPECS), TERRAIN_SPECS[a.free_terrain].name_jp),
-            ("天候", "free_weather", tuple(WEATHER_SPECS), WEATHER_SPECS[a.free_weather].name_jp),
-        )
-        for i, (label, name, values, text) in enumerate(rows):
-            z = 0.204 - 0.257 * i
-            word(root, self.jp, label, x, z + 0.103, 0.039, STEEL)
-            rect(root, x, z - 0.076, w, 0.151, (0.055, 0.09, 0.128, 0.75))
-            for offset, symbol, sign in ((0, "<", -1), (w - 0.15, ">", 1)):
-                self.button(
-                    root,
-                    symbol,
-                    x + offset,
-                    z,
-                    0.15,
-                    0.15,
-                    partial(self._cycle_free, name, values, sign),
-                    active=False,
-                    align=CENTER,
-                    size=0.06,
-                )
-            word(root, self.jp, text, x + w / 2, z - 0.017, 0.048, WHITE, CENTER)
-        word(root, self.jp, "W / S  上下     A / D  ロール     Space  加速", x, -0.534, 0.04, STEEL)
+        word(root, self.jp, "機体", x, 0.307, 0.039, STEEL)
+        rect(root, x, 0.128, w, 0.151, (0.055, 0.09, 0.128, 0.75))
+        for offset, symbol, sign in ((0, "<", -1), (w - 0.15, ">", 1)):
+            self.button(
+                root,
+                symbol,
+                x + offset,
+                0.204,
+                0.15,
+                0.15,
+                partial(self._cycle_free, sign),
+                active=False,
+                align=CENTER,
+                size=0.06,
+            )
+        word(root, self.jp, a.selected_bird.name_jp, x + w / 2, 0.187, 0.048, WHITE, CENTER)
+        for i, (label, spec) in enumerate((("地形", FLIGHT_TERRAIN), ("天候", FLIGHT_WEATHER))):
+            z = -0.025 - 0.135 * i
+            word(root, self.jp, label, x, z, 0.041, STEEL)
+            word(root, self.jp, spec.name_jp, x + w, z, 0.049, WHITE, RIGHT)
+            rect(root, x, z - 0.046, w, 0.0025, HAIR)
+        word(root, self.jp, "W / S  上下     A / D  ロール     Space  加速", x, -0.385, 0.04, STEEL)
+        pull = "下" if a.invert_y else "上"
+        word(root, self.jp, f"S 長押し・マウスを大きく{pull}へ　宙返り", x, -0.51, 0.044, GOLD)
         self.button(root, "戻る", x, -0.746, 0.312, 0.153, partial(self.toggle, "free"), align=CENTER)
         self.button(
             root,
@@ -288,7 +287,7 @@ class Interface:
         word(root, self.jp, "飛行終了" if finished else "一時停止", 0, 0.469, 0.088, WHITE, CENTER)
         free = a.state.free_flight
         name = "自由飛行" if free else "通常飛行"
-        region = TERRAIN_SPECS[a.free_terrain] if free else a.target.terrain
+        region = FLIGHT_TERRAIN if free else a.target.terrain
         word(
             root,
             self.jp,
@@ -351,7 +350,7 @@ class Interface:
                 a._cycle_sensitivity,
                 active=True,
             )
-            word(root, self.jp, "飛行中はカーソルを中央に固定します", x, -0.108, 0.039, STEEL)
+            word(root, self.jp, "マウスを中央に戻すと水平飛行に戻ります", x, -0.108, 0.039, STEEL)
         elif self.popup == "controls":
             for i, (key, action) in enumerate(
                 (
@@ -367,7 +366,7 @@ class Interface:
                 z = 0.412 - 0.126 * i
                 word(root, self.jp, key, x, z, 0.04, STEEL)
                 word(root, self.jp, action, x + 0.385, z, 0.045)
-            word(root, self.jp, "Space + S  宙返り      Esc  一時停止", x, -0.534, 0.042, GOLD)
+            word(root, self.jp, "S 長押し  宙返り      Esc  一時停止", x, -0.534, 0.042, GOLD)
         else:
             for i, spec in enumerate(BIRD_SPECS):
                 word(root, self.jp, spec.name_jp, x, 0.386 - i * 0.34, 0.049, STEEL)

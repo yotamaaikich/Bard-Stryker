@@ -6,7 +6,15 @@ import math
 import random
 from unittest.mock import Mock
 
-from panda3d.core import KeyboardButton, LQuaterniond, WindowProperties
+from panda3d.core import (
+    DataGraphTraverser,
+    KeyboardButton,
+    LQuaterniond,
+    MouseWatcher,
+    NodePath,
+    VirtualMouse,
+    WindowProperties,
+)
 from flight_input import FlightInput
 
 from game_logic import (
@@ -67,7 +75,7 @@ def test_glide_climbs_only_with_airspeed_or_thrust():
         assert compute_energy_drain_rate(bird, load, True) > 25 * compute_energy_drain_rate(bird, load, False)
         state = FlightState(speed=bird.base_speed, pitch_deg=0)
         for _ in range(20):
-            step_elytra_physics(state, bird, load, cap, 0, 1, False, 0.05)
+            step_elytra_physics(state, bird, load, cap, 0, 0.5, False, 0.05)
         assert state.pos[2] < 220.0 and state.battery > cap.capacity - 2.0
         for _ in range(20):
             step_elytra_physics(state, bird, load, cap, 0, 1, True, 0.05)
@@ -256,7 +264,7 @@ def test_wake_turbulence_can_destroy_bird():
     assert state.game_over is True
 
 
-def test_relative_mouse_and_keyboard():
+def mouse_window():
     win = Mock()
     props = WindowProperties()
     props.set_size(1280, 720)
@@ -271,28 +279,120 @@ def test_relative_mouse_and_keyboard():
 
     win.move_pointer.side_effect = move
     move(0, 244, 620)
+    return win, props, move
+
+
+def test_absolute_stick_warps_only_at_launch():
+    win, props, move = mouse_window()
     controls = FlightInput(win)
-    controls.capture(True)
+    controls.begin_flight()
     request = win.request_properties.call_args.args[0]
     assert request.get_cursor_hidden() and request.get_mouse_mode() == WindowProperties.M_confined
     assert controls.center == (640, 360)
-    assert controls.read(None, 1 / 60, 1, False)[:2] == (0, 0)
-    move(0, 660, 342)
-    yaw, pitch, *_ = controls.read(None, 1 / 60, 1, False)
+    move(0, 652, 345)
+    assert controls.read(None, 1, False)[:2] == (0, 0)
+    move(0, 740, 252)
+    yaw, pitch, *_ = controls.read(None, 1, False)
     assert yaw < 0 and pitch > 0
-    assert pointer.get_x() == 640 and pointer.get_y() == 360
     for _ in range(60):
-        yaw, pitch, *_ = controls.read(None, 1 / 60, 1, False)
-    assert max(abs(yaw), abs(pitch)) < 0.0001
+        controls.capture(True)
+        assert controls.read(None, 1, False)[:2] == (yaw, pitch)
+    assert controls.read(None, 1, True)[:2] == (yaw, -pitch)
     watcher = Mock()
     keys = {KeyboardButton.ascii_key(k) for k in "sdq"} | {KeyboardButton.space()}
     watcher.is_button_down.side_effect = keys.__contains__
-    assert controls.read(watcher, 1 / 60, 1, True)[:4] == (0.52, 1, 1, True)
+    assert controls.read(watcher, 1, True)[:4] == (0.52, 1, 1, True)
+    keys.clear()
+    assert controls.read(watcher, 1, False)[:2] == (0, 0)
     props.set_foreground(False)
     controls.capture(True)
     assert controls.center is None
     request = win.request_properties.call_args.args[0]
     assert not request.get_cursor_hidden() and request.get_mouse_mode() == WindowProperties.M_absolute
+    props.set_foreground(True)
+    move(0, 1100, 255)
+    controls.capture(True)
+    assert controls.read(None, 1, False)[:2] == (0, 0)
+    props.set_size(1600, 900)
+    controls.capture(True)
+    controls.capture(False)
+    controls.capture(True)
+    win.move_pointer.assert_called_once_with(0, 640, 360)
+    controls.begin_flight()
+    assert win.move_pointer.call_count == 2 and controls.center == (800, 450)
+
+
+def test_s_or_mouse_alone_loops_from_cruise():
+    for keyboard in (True, False):
+        vm = VirtualMouse("input")
+        vm.set_window_size(1280, 720)
+        root = NodePath("test")
+        watcher = MouseWatcher("keys")
+        root.attach_new_node(vm).attach_new_node(watcher)
+        if keyboard:
+            vm.press_button(KeyboardButton.ascii_key("s"))
+        DataGraphTraverser().traverse(root.node())
+        win, _, move = mouse_window()
+        controls = FlightInput(win)
+        controls.begin_flight()
+        move(0, 880 if keyboard else 645, 85)
+        for free in (True, False):
+            for bird in BIRD_SPECS:
+                for fps in (30, 120):
+                    state = FlightState(speed=bird.base_speed, pitch_deg=0 if free else -5, free_flight=free)
+                    last = LQuaterniond()
+                    last.set_hpr((0, state.pitch_deg, 0))
+                    inverted = helped = descending = False
+                    for _ in range(9 * fps):
+                        yaw, pitch, roll, boost, _ = controls.read(watcher, 1, False)
+                        assert not boost and (yaw, pitch, roll) == (0, 1, 0)
+                        step_elytra_physics(
+                            state,
+                            bird,
+                            BOMB_LOAD_SPECS[1],
+                            BATTERY_CAP_SPECS[1],
+                            yaw,
+                            pitch,
+                            boost,
+                            1 / fps,
+                            WEATHER_SPECS["STORM"],
+                            roll,
+                        )
+                        q = LQuaterniond()
+                        q.set_hpr((state.heading_deg, state.pitch_deg, state.roll_deg))
+                        assert abs(q.dot(last)) > 0.998
+                        last = q
+                        helped |= state.auto_boost and state.pitch_deg > 45
+                        inverted |= q.get_up().z < -0.99
+                        descending |= inverted and q.get_forward().z < -0.95 and not state.is_boosting
+                        if descending and q.get_forward().y > 0.999 and q.get_up().z > 0.999:
+                            break
+                    assert helped and inverted and descending and q.get_up().z > 0.999
+                    if free:
+                        assert abs(state.pos[2] - 220) < 5
+                    assert (state.battery == state.max_battery) == free
+                    assert not state.game_over
+        win.move_pointer.assert_called_once_with(0, 640, 360)
+
+
+def test_automatic_boost_must_be_held_and_requires_power():
+    bird = BIRD_SPECS[0]
+    state = FlightState(speed=bird.base_speed, pitch_deg=0)
+
+    def pull(value):
+        step_elytra_physics(state, bird, BOMB_LOAD_SPECS[1], BATTERY_CAP_SPECS[1], 0, value, False, 0.05)
+
+    pull(1)
+    pull(1)
+    assert not state.is_boosting
+    pull(1)
+    assert state.is_boosting and state.auto_boost
+    pull(0)
+    assert not state.is_boosting and not state.auto_boost
+    state.battery = 0
+    for _ in range(45):
+        pull(1)
+        assert not state.is_boosting and not state.auto_boost
 
 
 def test_boost_loops_and_rolls_are_continuous():
@@ -353,6 +453,64 @@ def test_free_flight_unlimited_power():
     assert state.battery == state.max_battery and state.is_boosting
     assert state.unpowered_seconds == 0 and state.flight_time == "02:00"
     assert state.distance_m > 10000 and not state.game_over
+
+
+def test_buildings_clear_the_road_and_balconies_fit_their_block():
+    from city import CROSSINGS, PERIOD, STREETS, lots
+
+    rng = random.Random(415)
+    assert STREETS[-1][0] - STREETS[0][0] == CROSSINGS[-1][0] - CROSSINGS[0][0] == PERIOD
+    assert (0, 11.2) in STREETS
+    for left, right in zip(STREETS, STREETS[1:]):
+        for bottom, top in zip(CROSSINGS, CROSSINGS[1:]):
+            for lot in lots(rng, left, right, bottom, top):
+                overhang = 2.25 if lot.apartment else 0
+                assert left[0] + left[1] < lot.x - lot.w / 2 - overhang
+                assert right[0] - right[1] > lot.x + lot.w / 2 + overhang
+                assert bottom[0] + bottom[1] < lot.y - lot.d / 2 - overhang
+                assert top[0] - top[1] > lot.y + lot.d / 2 + overhang
+
+
+def test_wings_lock_and_tip_trails_stay_in_world_space():
+    from scene_builders import build_mechanical_bird
+    from wing_fx import WingEffects
+
+    for spec in BIRD_SPECS:
+        world = NodePath("test flight")
+        bird = build_mechanical_bird(spec, 0)
+        bird.reparent_to(world)
+        fx = WingEffects(bird, spec.id, world)
+        pivots = [bird.find("**/wing_pivot_" + side) for side in ("L", "R")]
+        assert all(pivots)
+        initial = [p.get_transform() for p in pivots]
+        closed = fx.upper.get_z()
+        state = FlightState(free_flight=True)
+        for i in range(40):
+            state.flight_seconds = i / 60
+            state.is_boosting = True
+            bird.set_pos(0, i, 120)
+            fx.update(state, 1 / 60)
+        assert not fx.flames.is_hidden() and fx.flames.get_num_children() == 2
+        assert fx.upper.get_z() > closed and fx.lower.get_z() == -fx.upper.get_z()
+        for tip, trail in fx.trails:
+            assert not trail.node.is_hidden()
+            assert trail.samples[0][1] == world.get_relative_point(bird, tip)
+            assert trail.samples[-1][1].y < 0 < trail.samples[0][1].y
+        state.is_boosting = False
+        state.pitch_input = 1
+        for i in range(40, 80):
+            state.flight_seconds = i / 60
+            bird.set_pos(0, i, 120)
+            fx.update(state, 1 / 60)
+        assert fx.flames.is_hidden() and fx.upper.get_z() == closed
+        assert all(trail.samples[0][2] == 1 for _, trail in fx.trails)
+        assert [p.get_transform() for p in pivots] == initial
+        state.pitch_input = 0
+        state.flight_seconds += 2
+        fx.update(state, 1 / 60)
+        assert all(trail.node.is_hidden() for _, trail in fx.trails)
+        fx.destroy()
+        assert all(trail.node.is_empty() for _, trail in fx.trails)
 
 
 def test_panda3d_offscreen_smoke(tmp_path):
@@ -460,8 +618,9 @@ def test_panda3d_offscreen_smoke(tmp_path):
 
         old_scores = hs_file.read_bytes() if hs_file.exists() else None
         app.ui.toggle("free")
-        app.ui._cycle_free("bird_idx", (0, 1, 2), 1)
-        app.free_weather = "STORM"
+        app.ui._cycle_free(1)
+        win, _, _ = mouse_window()
+        app.controls = FlightInput(win)
         app.start_mission(free_flight=True)
         assert app.target is None and app.target_np is None and app.wave_index == 0
         assert app.weather.id == "STORM" and app.rain_np
@@ -485,6 +644,7 @@ def test_panda3d_offscreen_smoke(tmp_path):
         assert app.mode == "PAUSED" and app.state.flight_seconds == seconds
         app.toggle_pause()
         assert app.mode == "FLIGHT" and not app.is_boosting
+        win.move_pointer.assert_called_once_with(0, 640, 360)
         app.state.pos[2] = 5
         app.taskMgr.step()
         assert app.mode == "GAME_OVER" and app.state.game_over
@@ -496,5 +656,8 @@ def test_panda3d_offscreen_smoke(tmp_path):
         app.enter_hangar()
         app.start_mission(skip_transition=True)
         assert app.target and not app.state.free_flight and not app.hud.supplies.is_hidden()
+        for _ in range(5):
+            assert app.target.terrain.id == "CITY" and app.target.weather.id == "STORM"
+            app._spawn_next_target()
     finally:
         app.destroy()

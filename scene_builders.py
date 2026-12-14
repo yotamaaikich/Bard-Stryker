@@ -444,7 +444,7 @@ def _make_flight_wing(
     chest_col: tuple[float, float, float, float],
     dark_col: tuple[float, float, float, float],
 ) -> NodePath:
-    """Create one articulated spread wing hinged at the shoulder for flapping flight."""
+    """Create a swept wing for the procedural flight model."""
     pivot = NodePath(f"wing_pivot_{side}")
     if bird.id == "eagle":
         in_span, out_span, chord, sweep = 1.48, 1.48, 0.92, 0.30
@@ -659,7 +659,7 @@ def build_mechanical_bird(bird: BirdSpec, bomb_count: int, perched: bool = False
     beak = make_lathe("bird_beak", beak_profile, beak_col, segments=12, scale_x=0.84, scale_z=0.78)
     beak.reparent_to(head)
 
-    # 3. Wings: clean folded teardrop shells (for perched hangar idle) + articulated flight wings (for launch flap & flight)
+    # 3. Folded hangar covers and locked flight wings.
     folded_root = body.attach_new_node("folded_wings")
     flight_root = body.attach_new_node("flight_wings")
     wing_len = 1.05 if bird.id == "swallow" else (0.98 if bird.id == "eagle" else 0.86)
@@ -758,76 +758,6 @@ def build_mechanical_bird(bird: BirdSpec, bomb_count: int, perched: bool = False
             rear.reparent_to(legs_root)
 
     return root
-
-
-def animate_bird_wing_flap(bird_np: NodePath, t_sec: float, spread: float = 1.0, flap_hz: float = 4.2) -> None:
-    """Unfold wings and drive rhythmic flapping animation during launch and flight."""
-    if bird_np.is_empty():
-        return
-
-    flight_mesh = bird_np.get_python_tag("flight_mesh")
-    perched_mesh = bird_np.get_python_tag("perched_mesh")
-    if flight_mesh is not None:
-        if spread > 0.06:
-            if perched_mesh is not None and not perched_mesh.is_empty():
-                perched_mesh.hide()
-            flight_mesh.show()
-            phase = t_sec * flap_hz * math.tau
-            # Organic two-joint avian flapping: shoulder sweep/roll + elbow wrist lag
-            sh_flap = math.sin(phase) * 34.0 * spread
-            sh_sweep = math.cos(phase) * 9.0 * spread
-            el_lag = math.sin(phase - 0.85) * 24.0 * spread
-            flight_mesh.set_z((0.68 if perched_mesh is not None else 0.0) + math.sin(phase - 0.7) * 0.08 * spread)
-            for side, sfx in ((-1, "L"), (1, "R")):
-                sh = flight_mesh.find(f"**/wing_pivot_{sfx}")
-                if not sh.is_empty():
-                    sh.set_r(-side * sh_flap)
-                    sh.set_h(side * sh_sweep)
-                el = flight_mesh.find(f"**/elbow_pivot_{sfx}")
-                if not el.is_empty():
-                    el.set_r(-side * el_lag)
-        else:
-            if perched_mesh is not None and not perched_mesh.is_empty():
-                perched_mesh.show()
-                flight_mesh.hide()
-            else:
-                flight_mesh.show()
-        return
-
-    folded = bird_np.find("**/folded_wings")
-    flight = bird_np.find("**/flight_wings")
-    legs = bird_np.find("**/bird_legs")
-    body = bird_np.find("**/bird_body")
-
-    if spread > 0.06:
-        if not folded.is_empty():
-            folded.hide()
-        if not flight.is_empty():
-            flight.show()
-        if not legs.is_empty():
-            legs.hide()
-        if not body.is_empty():
-            # Tuck smoothly into horizontal streamlined posture during airborne launch
-            body.set_p(max(0.0, 22.0 * (1.0 - min(1.0, spread * 1.4))))
-
-        phase = t_sec * flap_hz * math.tau
-        flap_deg = math.sin(phase) * 34.0 * spread
-        sweep_deg = math.cos(phase) * 9.0 * spread
-        if not body.is_empty():
-            body.set_z(0.68 * (1.0 - min(1.0, spread)) + math.sin(phase - 0.8) * 0.09 * spread)
-        for side in (-1, 1):
-            piv = bird_np.find(f"**/wing_pivot_{side}")
-            if not piv.is_empty():
-                piv.set_r(side * flap_deg)
-                piv.set_h(side * sweep_deg)
-                piv.set_scale(max(0.25, spread), 1.0, 1.0)
-    else:
-        if not folded.is_empty():
-            folded.show()
-        if not flight.is_empty():
-            flight.hide()
-        if not legs.is_empty():
-            legs.show()
 
 
 # Sleek 3D Passenger Airliner

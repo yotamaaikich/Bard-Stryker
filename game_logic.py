@@ -337,6 +337,10 @@ TERRAIN_SPECS: dict[TerrainId, TerrainSpec] = {
 }
 
 
+FLIGHT_TERRAIN = TERRAIN_SPECS["CITY"]
+FLIGHT_WEATHER = WEATHER_SPECS["STORM"]
+
+
 PLANE_SIZE_SPECS: list[PlaneSizeSpec] = [
     PlaneSizeSpec(
         id="regional",
@@ -448,6 +452,8 @@ class FlightState:
     total_casualties: int = 0
     turbulence_shake: float = 0.0
     is_boosting: bool = False
+    auto_boost: bool = False
+    pull_seconds: float = 0.0
     unpowered_seconds: float = 0.0
     game_over: bool = False
     game_over_reason: str = ""
@@ -518,8 +524,6 @@ def generate_plane_target(
     """Spawn an autonomous transport carrying escapees."""
     r = rng or random.Random()
     size = r.choice(PLANE_SIZE_SPECS)
-    weather = r.choice(list(WEATHER_SPECS.values()))
-    terrain = r.choice(list(TERRAIN_SPECS.values()))
     altitude_m = r.uniform(145.0, 350.0)
     passengers = r.randint(size.min_passengers, size.max_passengers)
 
@@ -541,8 +545,8 @@ def generate_plane_target(
     return PlaneTarget(
         wave_index=wave_index,
         size=size,
-        weather=weather,
-        terrain=terrain,
+        weather=FLIGHT_WEATHER,
+        terrain=FLIGHT_TERRAIN,
         altitude_m=altitude_m,
         passengers=passengers,
         pos=[px, py, pz],
@@ -684,6 +688,10 @@ def _stick(current: float, command: float, dt: float) -> float:
     return 0.0 if abs(value) < 0.001 else value
 
 
+def _glide_limit(state, bird):
+    return max(0.0, state.speed - bird.base_speed) * 1.6
+
+
 def _steer(state, bird, yaw, pitch, roll, dt):
     state.yaw_input = _stick(state.yaw_input, yaw, dt)
     state.pitch_input = _stick(state.pitch_input, pitch, dt)
@@ -711,7 +719,7 @@ def _steer(state, bird, yaw, pitch, roll, dt):
     if not state.is_boosting:
         # Unpowered pull-ups spend surplus airspeed. Ease out if thrust is
         # released at a steep angle, without snapping the camera level.
-        available = max(0.0, state.speed - bird.base_speed) * 1.6
+        available = _glide_limit(state, bird)
         elevation = min(elevation, max(available, state.pitch_deg - 105.0 * dt))
     state.pitch_deg = elevation
     state.roll_deg = (bank + 180) % 360 - 180
@@ -734,6 +742,18 @@ def step_elytra_physics(
         return
 
     dt = min(dt, 0.05)
+    # A sustained pull requests thrust only on the uphill arc. Use any dive
+    # speed first, then keep thrust steady through the vertical until the crest.
+    state.pull_seconds = state.pull_seconds + dt if steer_pitch_rate >= 0.70 else 0.0
+    climbing = state.pitch_deg > 0 or (state.pitch_deg >= -3 and abs(state.roll_deg) < 75)
+    state.auto_boost = (
+        not is_boosting
+        and state.pull_seconds >= 0.14
+        and climbing
+        and (state.free_flight or state.battery > 0)
+        and (state.auto_boost or state.pitch_deg + 5 >= _glide_limit(state, bird))
+    )
+    is_boosting = is_boosting or state.auto_boost
     # Free flight leaves the selected mission equipment and saved records alone.
     if state.free_flight:
         powered_dt = dt
@@ -746,6 +766,8 @@ def step_elytra_physics(
         payload_sink = bomb_load.mass_sink_penalty
         battery_drag = battery_cap.weight_drag
     state.is_boosting = is_boosting and (state.free_flight or state.battery > 0.0)
+    if not state.is_boosting:
+        state.auto_boost = False
 
     _steer(state, bird, steer_yaw_rate, steer_pitch_rate, steer_roll_rate, dt)
 
@@ -768,6 +790,10 @@ def step_elytra_physics(
 
     # Drag & bomb/battery mass effect
     drag_coeff = 0.22 + battery_drag + payload_sink * 0.015
+    if climb < 0 and not state.is_boosting:
+        # Lift-induced drag tightens the descending arc. Without it the
+        # accelerating dive needs far more height than the climb gained.
+        drag_coeff += max(0.0, state.pitch_input) * (0.6 + 0.011 * bird.turn_rate)
     state.speed -= max(0.0, state.speed - bird.base_speed) * drag_coeff * dt
     state.speed = max(bird.min_speed, min(bird.max_speed, state.speed))
 
