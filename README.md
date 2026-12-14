@@ -4,21 +4,48 @@
 
 ![格納庫のターンテーブルに立つファルコンとタイトルメニュー](docs/screenshots/title.jpg)
 
-## Windows で起動する
+## Windows で起動する（PowerShell）
 
-Python 3.12 または 3.13 を用意してください。Python 3.12 で動作を確認しています。VR ヘッドセットや Blender は不要です。
+**起動コマンドは、`main.py` があるフォルダで PowerShell に入力します。** PowerShell を開き直したときも、最初にこのフォルダに移動してください。
 
-1. [ゲーム本体を ZIP でダウンロード](https://github.com/yotamaaikich/Bard-Stryker/archive/refs/heads/codex/improve-bird-models.zip)して、フォルダごと展開します。
-2. エクスプローラーで `main.py` と `requirements.txt` があるフォルダを開き、余白を右クリックして「ターミナルで開く」を選びます。
-3. 初回は PowerShell で次のコマンドを順に実行します。Python 3.13 を使う場合は、1 行目の `-3.12` を `-3.13` に変えてください。
+初めて遊ぶ場合は、Python 3.12 または 3.13 を用意し、[ゲーム本体の ZIP](https://github.com/yotamaaikich/Bard-Stryker/archive/refs/heads/codex/improve-bird-models.zip) をダウンロードして展開します。Python 3.12 で動作を確認しています。VR ヘッドセットや Blender は不要です。
+
+### ゲームのフォルダで PowerShell を開く
+
+1. エクスプローラーで、`main.py` と `requirements.txt` が並んでいるフォルダを開きます。
+2. 上部のアドレスバーをクリックし、`powershell` と入力して Enter を押します。
+3. 開いた PowerShell の `PS …>` の右側に、コマンドを 1 行ずつ貼り付けて Enter を押します。初めての方は「初回だけ必要な準備」から、準備済みの方は「ゲームを起動する」から進めてください。
+
+### 初回だけ必要な準備
+
+次の 2 行を順に実行します。Python 3.13 を使う場合は、1 行目の `-3.12` を `-3.13` に変えてください。
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+### ゲームを起動する
+
+初回の準備が終わったら、次の 1 行で起動します。**2 回目以降は、ゲームのフォルダで PowerShell を開いて、この 1 行だけ実行します。**
+
+```powershell
 .\.venv\Scripts\python.exe main.py
 ```
 
-2 回目からは、同じフォルダで最後の 1 行だけ実行します。
+### 別の場所で PowerShell を開いた場合
+
+準備済みなら、次の 2 行でフォルダの移動と起動ができます。1 行目の `C:\Games\Bard-Stryker` は例です。引用符の中を、`main.py` があるフォルダのアドレスバーからコピーしたパスに置き換えてください。
+
+```powershell
+Set-Location -LiteralPath "C:\Games\Bard-Stryker"
+.\.venv\Scripts\python.exe main.py
+```
+
+起動できないときは、PowerShell で `Test-Path .\main.py` を実行してください。
+
+- `False` なら、`main.py` があるフォルダに移動してください。
+- `True` でも `.venv\Scripts\python.exe` が見つからない場合は、そのフォルダで初回の準備を行ってください。
 
 ## 飛行モード
 
@@ -85,7 +112,7 @@ py -3.12 -m venv .venv
 
 Python と Panda3D で動作します。3D モデルは [assets/models](assets/models/)、格納庫・空・地表の画像は [assets/environment](assets/environment/) に同梱しています。モデルの生成スクリプトは [tools](tools/) にあります。
 
-`uv` を使う場合は、リポジトリのルートで目的のコマンドを実行します。
+`uv` を使う場合も、`main.py` と `pyproject.toml` があるフォルダで PowerShell を開き、目的のコマンドを実行します。
 
 ```powershell
 # ゲームを起動
