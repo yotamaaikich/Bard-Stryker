@@ -834,7 +834,7 @@ class BirdStrikerApp(ShowBase):
                 self.alert_msg = ""
 
         yaw_rate, pitch_rate, roll_rate, space, mouse_norm = self.controls.read(
-            self.mouseWatcherNode, self.sensitivity, self.invert_y
+            self.mouseWatcherNode, self.sensitivity, self.invert_y, self.selected_bird
         )
         prev_pos = list(self.state.pos)
 

@@ -113,6 +113,7 @@ class BirdSpec:
     min_speed: float
     max_speed: float
     turn_rate: float
+    mouse_slope: float  # Near center, angular sensitivity is turn_rate * mouse_slope.
     boost_accel: float
     max_durability: float
     energy_efficiency: float  # < 1.0 uses less energy
@@ -180,6 +181,7 @@ BIRD_SPECS: list[BirdSpec] = [
         min_speed=22.0,
         max_speed=125.0,
         turn_rate=78.0,
+        mouse_slope=0.18,
         boost_accel=46.0,
         max_durability=100.0,
         energy_efficiency=1.0,
@@ -194,6 +196,7 @@ BIRD_SPECS: list[BirdSpec] = [
         min_speed=20.0,
         max_speed=112.0,
         turn_rate=58.0,
+        mouse_slope=0.23,
         boost_accel=40.0,
         max_durability=165.0,
         energy_efficiency=1.18,
@@ -208,6 +211,7 @@ BIRD_SPECS: list[BirdSpec] = [
         min_speed=24.0,
         max_speed=138.0,
         turn_rate=96.0,
+        mouse_slope=0.15,
         boost_accel=52.0,
         max_durability=68.0,
         energy_efficiency=0.78,
@@ -683,9 +687,11 @@ def predict_aimed_part(
 def _stick(current: float, command: float, dt: float) -> float:
     """Short input ramp with a faster release to prevent overshoot."""
     command = max(-1.0, min(1.0, command))
-    tau = 0.045 if abs(command) < abs(current) else 0.09
+    tau = 0.030 if abs(command) < abs(current) else 0.12
     value = command + (current - command) * math.exp(-dt / tau)
-    return 0.0 if abs(value) < 0.001 else value
+    # Only snap to neutral on release. At high frame rates the first step
+    # of a small, sustained correction can be less than 0.001.
+    return 0.0 if command == 0 and abs(value) < 0.001 else value
 
 
 def _glide_limit(state, bird):

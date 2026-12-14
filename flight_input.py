@@ -4,6 +4,11 @@ import math
 
 from panda3d.core import KeyboardButton, WindowProperties
 
+# Fractions of the window's half-height. Leave room to reach full pitch
+# even on the lowest setting, without sending the pointer past the edge.
+DEAD_ZONE = 0.055
+FULL_TRAVEL = (0.95, 0.76, 0.60)
+
 
 class FlightInput:
     def __init__(self, window):
@@ -50,23 +55,29 @@ class FlightInput:
             return 0.0, 0.0
         self._parked = None
         cx, cy = self.center
-        reach = (0.72, 0.56, 0.42)[sensitivity]
+        reach = FULL_TRAVEL[sensitivity]
 
         def axis(delta):
-            # The dead zone and full deflection scale with the window height.
-            u = min(1.0, max(0.0, (abs(delta) / max(1, cy) - 0.055) / (reach - 0.055)))
-            return math.copysign(u * (0.45 + 0.55 * u), delta)
+            distance = abs(delta) / max(1, cy)
+            travel = min(1.0, max(0.0, (distance - DEAD_ZONE) / (reach - DEAD_ZONE)))
+            return math.copysign(travel, delta)
 
         return axis(p[0] - cx), axis(cy - p[1])
 
-    def read(self, watcher, sensitivity, invert):
+    def read(self, watcher, sensitivity, invert, bird):
         def down(key):
             return watcher is not None and watcher.is_button_down(KeyboardButton.ascii_key(key))
 
+        def response(travel):
+            # Keep the HUD marker on the stick while softening small inputs.
+            # All curves meet at full deflection for loops and tight turns.
+            slope = bird.mouse_slope
+            return travel * (slope + (1.0 - slope) * abs(travel) ** 1.5)
+
         keyboard_pitch = down("s") - down("w")
         x, y = self._stick(sensitivity, keyboard_pitch)
-        yaw = (down("q") - down("e")) * 0.52 or -x
-        pitch = keyboard_pitch or (-y if invert else y)
+        yaw = (down("q") - down("e")) * 0.52 or -response(x)
+        pitch = keyboard_pitch or response(-y if invert else y)
         roll = down("d") - down("a")
         boost = watcher is not None and watcher.is_button_down(KeyboardButton.space())
         return yaw, pitch, roll, boost, (x, y)

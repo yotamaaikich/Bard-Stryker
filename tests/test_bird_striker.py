@@ -283,6 +283,7 @@ def mouse_window():
 
 
 def test_absolute_stick_warps_only_at_launch():
+    bird = BIRD_SPECS[0]
     win, props, move = mouse_window()
     controls = FlightInput(win)
     controls.begin_flight()
@@ -290,20 +291,20 @@ def test_absolute_stick_warps_only_at_launch():
     assert request.get_cursor_hidden() and request.get_mouse_mode() == WindowProperties.M_confined
     assert controls.center == (640, 360)
     move(0, 652, 345)
-    assert controls.read(None, 1, False)[:2] == (0, 0)
+    assert controls.read(None, 1, False, bird)[:2] == (0, 0)
     move(0, 740, 252)
-    yaw, pitch, *_ = controls.read(None, 1, False)
+    yaw, pitch, *_ = controls.read(None, 1, False, bird)
     assert yaw < 0 and pitch > 0
     for _ in range(60):
         controls.capture(True)
-        assert controls.read(None, 1, False)[:2] == (yaw, pitch)
-    assert controls.read(None, 1, True)[:2] == (yaw, -pitch)
+        assert controls.read(None, 1, False, bird)[:2] == (yaw, pitch)
+    assert controls.read(None, 1, True, bird)[:2] == (yaw, -pitch)
     watcher = Mock()
     keys = {KeyboardButton.ascii_key(k) for k in "sdq"} | {KeyboardButton.space()}
     watcher.is_button_down.side_effect = keys.__contains__
-    assert controls.read(watcher, 1, True)[:4] == (0.52, 1, 1, True)
+    assert controls.read(watcher, 1, True, bird)[:4] == (0.52, 1, 1, True)
     keys.clear()
-    assert controls.read(watcher, 1, False)[:2] == (0, 0)
+    assert controls.read(watcher, 1, False, bird)[:2] == (0, 0)
     props.set_foreground(False)
     controls.capture(True)
     assert controls.center is None
@@ -312,7 +313,7 @@ def test_absolute_stick_warps_only_at_launch():
     props.set_foreground(True)
     move(0, 1100, 255)
     controls.capture(True)
-    assert controls.read(None, 1, False)[:2] == (0, 0)
+    assert controls.read(None, 1, False, bird)[:2] == (0, 0)
     props.set_size(1600, 900)
     controls.capture(True)
     controls.capture(False)
@@ -320,6 +321,49 @@ def test_absolute_stick_warps_only_at_launch():
     win.move_pointer.assert_called_once_with(0, 640, 360)
     controls.begin_flight()
     assert win.move_pointer.call_count == 2 and controls.center == (800, 450)
+
+
+def test_mouse_precision_across_birds_and_window_sizes():
+    for width, height in ((1280, 720), (1920, 1080)):
+        win, props, move = mouse_window()
+        props.set_size(width, height)
+        controls = FlightInput(win)
+        controls.begin_flight()
+        cx, cy = controls.center
+        offset = 100 * height // 720
+        rates = {}
+        for bird in BIRD_SPECS:
+            move(0, cx - offset, cy - offset)
+            low, standard, high = [controls.read(None, s, False, bird)[0] for s in range(3)]
+            assert 0 < low < standard < high < 0.2
+            assert controls.read(None, 1, False, bird)[1] == standard
+            rates[bird.id] = standard * bird.turn_rate
+            move(0, cx + offset, cy + offset)
+            assert controls.read(None, 1, False, bird)[:2] == (-standard, -standard)
+            move(0, cx, 1)
+            assert controls.read(None, 0, False, bird)[:2] == (0, 1)
+        assert 6 < rates["eagle"] < rates["falcon"] < rates["swallow"] < 10
+
+
+def test_fine_corrections_and_short_taps_at_different_frame_rates():
+    bird = BIRD_SPECS[0]
+    for fps in (30, 60, 120, 240):
+        state = FlightState(speed=bird.base_speed, pitch_deg=0, free_flight=True)
+
+        def steer(command):
+            step_elytra_physics(
+                state, bird, BOMB_LOAD_SPECS[1], BATTERY_CAP_SPECS[1], command, 0, False, 1 / fps
+            )
+
+        for _ in range(fps):
+            steer(0.01)
+        assert 0.67 < state.heading_deg < 0.72
+        for _ in range(fps // 10):
+            steer(1)
+        assert 0.5 < state.yaw_input < 0.6
+        for _ in range(fps // 10):
+            steer(0)
+        assert state.yaw_input < 0.025
 
 
 def test_s_or_mouse_alone_loops_from_cruise():
@@ -344,7 +388,7 @@ def test_s_or_mouse_alone_loops_from_cruise():
                     last.set_hpr((0, state.pitch_deg, 0))
                     inverted = helped = descending = False
                     for _ in range(9 * fps):
-                        yaw, pitch, roll, boost, _ = controls.read(watcher, 1, False)
+                        yaw, pitch, roll, boost, _ = controls.read(watcher, 1, False, bird)
                         assert not boost and (yaw, pitch, roll) == (0, 1, 0)
                         step_elytra_physics(
                             state,
