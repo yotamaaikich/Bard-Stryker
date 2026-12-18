@@ -270,7 +270,7 @@ class Hangar:
         self.launcher.reparent_to(self.mount)
         self.bird = None
         self.model_id = None
-        self.heading = 119.0
+        self.heading = -38.0
 
     def select(self, spec, bomb_count):
         if self.model_id != spec.id:
@@ -282,7 +282,7 @@ class Hangar:
             self.bird.set_pos(0.0, 0.0, RAIL_PIVOT_Z)
             self.bird.set_p(RAIL_PITCH_DEG)
             self.mount.set_scale(0.88)
-            self.turn(119.0)
+            self.turn(-38.0)
 
     def turn(self, angle):
         self.heading = angle

@@ -493,12 +493,12 @@ def _make_flight_wing(
     return pivot
 
 
-RAIL_PITCH_DEG = 14.0
-RAIL_PIVOT_Z = 0.62
+RAIL_PITCH_DEG = 12.5
+RAIL_PIVOT_Z = 0.72
 
 
 def build_launch_port() -> NodePath:
-    """Load the 3D-modeled inclined UAV Catapult Launch Port (`launcher_port.glb`) with procedural fallback."""
+    """Load the 3D-modeled 5.80 m inclined UAV Catapult Launch Port (`launcher_port.glb`) with procedural fallback."""
     port_mesh = _load_blender_glb("launcher_port.glb", as_actor=False)
     if port_mesh is not None:
         root = NodePath("launcher_port")
@@ -506,20 +506,20 @@ def build_launch_port() -> NodePath:
         return root
 
     root = NodePath("launcher_port")
-    base = make_box("lp_base_fallback", 0.90, 0.90, 0.08, (0.08, 0.10, 0.13, 1.0))
-    base.set_pos(0.0, 0.0, 0.04)
+    base = make_box("lp_base_fallback", 1.10, 1.10, 0.10, (0.08, 0.10, 0.13, 1.0))
+    base.set_pos(0.0, 0.05, 0.05)
     base.reparent_to(root)
     rail = root.attach_new_node("lp_rail_fallback")
     rail.set_pos(0.0, 0.0, RAIL_PIVOT_Z)
     rail.set_p(RAIL_PITCH_DEG)
-    trough = make_box("lp_trough_fallback", 0.52, 1.70, 0.28, (0.12, 0.15, 0.19, 1.0))
-    trough.set_pos(0.0, -0.10, -0.18)
+    trough = make_box("lp_trough_fallback", 0.50, 5.80, 0.26, (0.12, 0.15, 0.19, 1.0))
+    trough.set_pos(0.0, 1.75, -0.20)
     trough.reparent_to(rail)
     shuttle = root.attach_new_node("launcher_shuttle")
     shuttle.set_pos(0.0, 0.0, RAIL_PIVOT_Z)
     shuttle.set_p(RAIL_PITCH_DEG)
-    sled = make_box("lp_sled_fallback", 0.24, 0.26, 0.05, (0.20, 0.24, 0.29, 1.0))
-    sled.set_pos(0.0, 0.05, -0.20)
+    sled = make_box("lp_sled_fallback", 0.25, 0.34, 0.05, (0.20, 0.24, 0.29, 1.0))
+    sled.set_pos(0.0, 0.04, -0.21)
     sled.reparent_to(shuttle)
     return root
 

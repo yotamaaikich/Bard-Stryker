@@ -23,8 +23,8 @@ OUT_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "assets", "models")
 )
 
-RAIL_PITCH_DEG = 14.0
-RAIL_PIVOT_Z = 0.62
+RAIL_PITCH_DEG = 12.5
+RAIL_PIVOT_Z = 0.72
 
 
 def clear_scene() -> None:
@@ -862,32 +862,37 @@ def build_legless_foam_bird(bird_id: str = "foam_bird") -> list[bpy.types.Object
 # Part B: 3D-Modeled Industrial UAV Catapult Launch Port (`launcher_port.glb`)
 # ----------------------------------------------------------------------
 def build_uav_catapult_launch_port() -> list[bpy.types.Object]:
-    """Build an inclined (+14 deg) industrial UAV Catapult Launch Port (`発射口`) with sliding shuttle sled.
+    """Build an inclined (+12.5 deg), 5.80 m long-rail UAV Catapult Launcher (`発射口レール`) with sliding shuttle.
 
-    Swept-clearance invariant:
-      All static trough/muzzle walls stay strictly at `z_rail <= +0.016` (below the passing `z_rail = +0.035`
-      horizontal fan tail and `z_rail = +0.242` gull-wings), while deeply enveloping the bird's lower fuselage
-      belly (`z_rail = -0.174`) inside a heavy octagonal U-channel launch muzzle!
+    Length & Swept-Clearance Invariants:
+      - Spans `y_rail = -1.15 m` (rear pneumatic breech) to `y_rail = +4.65 m` (front arrestor muzzle)
+        = `5.80 m` total rail length (`3.67 m` of open twin-rail acceleration track ahead of the bird's beak!).
+      - All static trough, rail, truss, and front muzzle surfaces stay strictly at `z_rail <= +0.004 m`
+        (below the `z_rail = +0.016 m` tail control horns, `z_rail = +0.035 m` horizontal fan tail, and
+        `z_rail = +0.230 m` gull-wings) so the entire `4.70 m` shuttle stroke has 100% zero collision.
+      - All turntable mounting shoes stay within `r <= 0.76 m` of `(0, 0)` on the `r = 1.12 m` turntable,
+        using a triangulated forward cantilever truss yoke to support the long forward boom.
     """
-    gunmetal = _make_simple_mat("lp_gunmetal", (0.082, 0.098, 0.118, 1.0), metallic=0.78, roughness=0.34)
-    armor_dark = _make_simple_mat("lp_armor_dark", (0.038, 0.044, 0.054, 1.0), metallic=0.58, roughness=0.44)
-    steel_rail = _make_simple_mat("lp_steel_rail", (0.68, 0.73, 0.79, 1.0), metallic=0.94, roughness=0.18)
-    amber_trim = _make_simple_mat("lp_amber", (0.94, 0.56, 0.12, 1.0), metallic=0.25, roughness=0.30)
+    gunmetal = _make_simple_mat("lp_gunmetal", (0.088, 0.105, 0.128, 1.0), metallic=0.80, roughness=0.32)
+    armor_dark = _make_simple_mat("lp_armor_dark", (0.038, 0.045, 0.056, 1.0), metallic=0.60, roughness=0.42)
+    steel_rail = _make_simple_mat("lp_steel_rail", (0.74, 0.78, 0.84, 1.0), metallic=0.95, roughness=0.16)
+    copper_coil = _make_simple_mat("lp_copper_coil", (0.46, 0.25, 0.12, 1.0), metallic=0.86, roughness=0.28)
+    amber_trim = _make_simple_mat("lp_amber", (0.95, 0.57, 0.12, 1.0), metallic=0.24, roughness=0.28)
     amber_led = _make_simple_mat(
         "lp_amber_led",
         (1.0, 0.68, 0.18, 1.0),
         metallic=0.0,
-        roughness=0.18,
+        roughness=0.16,
         emission_rgba=(1.0, 0.64, 0.14, 1.0),
-        emission_strength=2.8,
+        emission_strength=3.0,
     )
     cyan_led = _make_simple_mat(
         "lp_cyan_led",
         (0.28, 0.86, 1.0, 1.0),
         metallic=0.0,
-        roughness=0.15,
+        roughness=0.14,
         emission_rgba=(0.24, 0.82, 1.0, 1.0),
-        emission_strength=2.4,
+        emission_strength=2.6,
     )
     rubber_pad = _make_simple_mat("lp_rubber", (0.025, 0.027, 0.032, 1.0), metallic=0.02, roughness=0.78)
 
@@ -901,61 +906,94 @@ def build_uav_catapult_launch_port() -> list[bpy.types.Object]:
     def _rp(x: float, y: float, z: float) -> Vector:
         return piv + mat_rail @ Vector((x, y, z))
 
-    # 1. Turntable Azimuth Mounting Ring, Bolt Flanges & Trunnion Clevis Blocks (z = 0.0 .. 0.34)
-    objs.append(_make_cylinder_between("lp_base_ring", Vector((0.0, -0.06, 0.002)), Vector((0.0, -0.06, 0.048)), 0.48, 0.44, armor_dark, 36))
-    objs.append(_make_cylinder_between("lp_turret_hub", Vector((0.0, -0.06, 0.048)), Vector((0.0, -0.06, 0.095)), 0.34, 0.31, gunmetal, 32))
-    for k in range(8):
-        ang = (k / 8.0) * math.tau + math.pi / 8.0
-        bx, by = math.cos(ang) * 0.41, -0.06 + math.sin(ang) * 0.41
-        objs.append(_make_cylinder_between(f"lp_anchor_bolt_{k}", Vector((bx, by, 0.045)), Vector((bx, by, 0.064)), 0.016, 0.016, steel_rail, 6, False))
+    # 1. Heavy Turntable Azimuth Slewing Base, Anchor Bolts & Triangulated Cantilever Support Rig
+    objs.append(_make_cylinder_between("lp_base_ring", Vector((0.0, 0.05, 0.002)), Vector((0.0, 0.05, 0.052)), 0.60, 0.56, armor_dark, 40))
+    objs.append(_make_cylinder_between("lp_turret_hub", Vector((0.0, 0.05, 0.052)), Vector((0.0, 0.05, 0.108)), 0.44, 0.40, gunmetal, 36))
+    objs.append(_make_chamfered_box("lp_deck_spine", (0.44, 1.32, 0.068), Vector((0.0, 0.10, 0.058)), rot0, armor_dark, 0.008))
+    for k in range(12):
+        ang = (k / 12.0) * math.tau + math.pi / 12.0
+        bx, by = math.cos(ang) * 0.52, 0.05 + math.sin(ang) * 0.52
+        objs.append(_make_cylinder_between(f"lp_anchor_bolt_{k}", Vector((bx, by, 0.048)), Vector((bx, by, 0.070)), 0.016, 0.016, steel_rail, 6, False))
 
-    # Rear Pivot Pedestal Pillars + Twin Forward Hydraulic Elevation Actuators
     for side in (-1, 1):
-        rear_foot = Vector((side * 0.16, -0.44, 0.065))
-        rear_hinge = _rp(side * 0.16, -0.52, -0.31)
-        objs.append(_make_cylinder_between(f"lp_rear_trunnion_{side}", rear_foot, rear_hinge, 0.036, 0.030, gunmetal, 16))
+        # Rear trunnion hinge pedestals under breech
+        rear_foot = Vector((side * 0.17, -0.50, 0.065))
+        rear_hinge = _rp(side * 0.17, -0.68, -0.325)
+        objs.append(_make_cylinder_between(f"lp_rear_trunnion_{side}", rear_foot, rear_hinge, 0.042, 0.034, gunmetal, 16))
+        objs.append(_make_chamfered_box(f"lp_rear_shoe_{side}", (0.078, 0.095, 0.055), rear_foot, rot0, armor_dark, 0.005))
 
-        hyd_foot = Vector((side * 0.19, 0.16, 0.085))
-        hyd_top = _rp(side * 0.19, 0.36, -0.30)
+        # Main twin hydraulic elevation actuators
+        hyd_foot = Vector((side * 0.215, 0.16, 0.092))
+        hyd_top = _rp(side * 0.215, 0.78, -0.325)
         hyd_mid = hyd_foot.lerp(hyd_top, 0.56)
-        objs.append(_make_cylinder_between(f"lp_hyd_cyl_{side}", hyd_foot, hyd_mid, 0.034, 0.034, gunmetal, 18))
-        objs.append(_make_cylinder_between(f"lp_hyd_rod_{side}", hyd_mid - (hyd_top - hyd_foot).normalized() * 0.03, hyd_top, 0.019, 0.019, steel_rail, 16))
-        objs.append(_make_chamfered_box(f"lp_hyd_clevis_{side}", (0.064, 0.070, 0.055), hyd_foot, rot0, armor_dark, 0.005))
+        objs.append(_make_cylinder_between(f"lp_hyd_cyl_{side}", hyd_foot, hyd_mid, 0.038, 0.038, gunmetal, 18))
+        objs.append(_make_cylinder_between(f"lp_hyd_rod_{side}", hyd_mid - (hyd_top - hyd_foot).normalized() * 0.04, hyd_top, 0.021, 0.021, steel_rail, 16))
+        objs.append(_make_chamfered_box(f"lp_hyd_clevis_{side}", (0.068, 0.080, 0.058), hyd_foot, rot0, armor_dark, 0.005))
 
-    # 2. Armored Octagonal U-Channel Catapult Launch Port Housing (`発射口トラフ＆マズルシュラウド`)
-    # Cross-section in rail frame wraps underneath (-0.33) and up left/right armored blast cheeks to z_rail = +0.014
+        # Forward diagonal cantilever truss outrigger + tension tie-rod supporting the 5.80 m boom at y_rail = +2.32 m
+        fwd_foot = Vector((side * 0.175, 0.70, 0.068))
+        fwd_yoke = _rp(side * 0.175, 2.32, -0.330)
+        tie_anchor = Vector((side * 0.155, 0.22, 0.098))
+        mid_brace_a = fwd_foot.lerp(fwd_yoke, 0.52)
+        mid_brace_b = tie_anchor.lerp(fwd_yoke, 0.55)
+        objs.append(_make_chamfered_box(f"lp_fwd_shoe_{side}", (0.082, 0.11, 0.056), fwd_foot, rot0, armor_dark, 0.005))
+        objs.append(_make_cylinder_between(f"lp_cantilever_strut_{side}", fwd_foot, fwd_yoke, 0.036, 0.030, gunmetal, 16))
+        objs.append(_make_cylinder_between(f"lp_tension_tie_{side}", tie_anchor, _rp(side * 0.155, 2.18, -0.325), 0.018, 0.018, steel_rail, 14))
+        objs.append(_make_cylinder_between(f"lp_truss_web_{side}", mid_brace_a, mid_brace_b, 0.015, 0.015, armor_dark, 12))
+
+    # Cross-beams tying left/right cantilever struts together
+    objs.append(_make_cylinder_between("lp_cantilever_crossbar", _rp(-0.18, 2.32, -0.330), _rp(0.18, 2.32, -0.330), 0.026, 0.026, armor_dark, 14))
+    objs.append(_make_chamfered_box("lp_mid_yoke_collar", (0.50, 0.16, 0.12), _rp(0.0, 2.32, -0.295), rot_rail, armor_dark, 0.006))
+
+    # 2. 5.80 m Full-Length Open-Top Box-Girder Catapult Boom (`y_rail = -1.15 .. +4.65 m`)
+    # Rear breech (`-1.15 .. +0.48`) has higher protective side cheeks (`z_rail = +0.002`);
+    # Forward 4.17 m acceleration track (`+0.72 .. +4.65`) tapers down to sleek open-rail flanges (`z_rail = -0.072`)
+    # so the bird's fuselage & DJI camera stand proud at the rear breech while 3.67 m of twin-rail ramp stretches ahead!
     bm_trough = bmesh.new()
-    y_stations = [-0.96, -0.55, 0.15, 0.66, 0.78]
-    profile_xz = [
-        (-0.245, 0.014),
-        (-0.275, -0.045),
-        (-0.265, -0.215),
-        (-0.175, -0.325),
-        (0.175, -0.325),
-        (0.265, -0.215),
-        (0.275, -0.045),
-        (0.245, 0.014),
-        (0.202, 0.014),
-        (0.222, -0.055),
-        (0.205, -0.200),
-        (0.135, -0.265),
-        (-0.135, -0.265),
-        (-0.205, -0.200),
-        (-0.222, -0.055),
-        (-0.202, 0.014),
+    y_stations = [
+        (-1.15, 0.002, 1.00),
+        (-0.55, 0.002, 1.00),
+        (0.42, 0.002, 1.00),
+        (0.82, -0.074, 0.96),
+        (2.32, -0.074, 0.96),
+        (4.28, -0.074, 0.96),
+        (4.52, -0.024, 1.04),
+        (4.65, -0.020, 1.06),
     ]
+
+    def _section_xz(z_top: float, w_scale: float) -> list[tuple[float, float]]:
+        z_mid_out = min(z_top - 0.045, -0.055)
+        z_mid_in = min(z_top - 0.052, -0.065)
+        return [
+            (-0.238 * w_scale, z_top),
+            (-0.262 * w_scale, z_mid_out),
+            (-0.252 * w_scale, -0.225),
+            (-0.172 * w_scale, -0.335),
+            (0.172 * w_scale, -0.335),
+            (0.252 * w_scale, -0.225),
+            (0.262 * w_scale, z_mid_out),
+            (0.238 * w_scale, z_top),
+            (0.196 * w_scale, z_top),
+            (0.214 * w_scale, z_mid_in),
+            (0.198 * w_scale, -0.210),
+            (0.132 * w_scale, -0.272),
+            (-0.132 * w_scale, -0.272),
+            (-0.198 * w_scale, -0.210),
+            (-0.214 * w_scale, z_mid_in),
+            (-0.196 * w_scale, z_top),
+        ]
+
     t_rings = []
-    for idx_y, yr in enumerate(y_stations):
-        flare = 1.05 if idx_y == len(y_stations) - 1 else 1.0
-        rv = [bm_trough.verts.new(_rp(px * flare, yr, pz)) for px, pz in profile_xz]
-        t_rings.append(rv)
-    n_p = len(profile_xz)
+    for yr, z_top, ws in y_stations:
+        pts = _section_xz(z_top, ws)
+        t_rings.append([bm_trough.verts.new(_rp(px, yr, pz)) for px, pz in pts])
+
+    n_p = len(t_rings[0])
     for i in range(len(t_rings) - 1):
         r0, r1 = t_rings[i], t_rings[i + 1]
         for j in range(n_p):
             jn = (j + 1) % n_p
             bm_trough.faces.new((r0[j], r1[j], r1[jn], r0[jn]))
-    # Cap front muzzle face & rear breech face cleanly with quads
     for cap_r, rev in ((t_rings[0], True), (t_rings[-1], False)):
         half = n_p // 2
         for k in range(half - 1):
@@ -963,78 +1001,91 @@ def build_uav_catapult_launch_port() -> list[bpy.types.Object]:
             bm_trough.faces.new(list(reversed(q)) if rev else q)
     objs.append(_finalize_bmesh_obj("lp_armored_trough", bm_trough, gunmetal, smooth=False, bevel_width=0.004, bevel_segments=2))
 
-    # Front Flared Launch Port Muzzle Frame (`発射口カラー`) + High-Vis Amber Hazard Trim & Muzzle Buffers
+    # Structural side truss ribs & sequential runway LED chevrons along the full 5.80 m boom
+    rib_ys = [-0.96, -0.48, 0.00, 0.48, 0.96, 1.44, 1.92, 2.40, 2.88, 3.36, 3.84, 4.30]
+    led_ys = [-0.72, -0.24, 0.24, 0.72, 1.20, 1.68, 2.16, 2.64, 3.12, 3.60, 4.06]
     for side in (-1, 1):
-        objs.append(
-            _make_chamfered_box(
-                f"lp_muzzle_cheek_amber_{side}",
-                (0.052, 0.085, 0.235),
-                _rp(side * 0.262, 0.755, -0.115),
-                rot_rail,
-                amber_trim,
-                bevel=0.005,
-            )
-        )
-        # Sequential glowing launch-chevron light bars along outer launch port flanks
-        for idx_l, yl in enumerate((-0.42, -0.12, 0.18, 0.48)):
-            objs.append(
-                _make_chamfered_box(
-                    f"lp_chevron_led_{side}_{idx_l}",
-                    (0.010, 0.14, 0.018),
-                    _rp(side * 0.274, yl, -0.095),
-                    rot_rail,
-                    amber_led if idx_l == 3 else cyan_led,
-                    bevel=0.002,
-                    smooth=False,
-                )
-            )
-        # External structural armor ribs along trough
-        for idx_r, yr in enumerate((-0.72, -0.28, 0.16, 0.56)):
+        for idx_r, yr in enumerate(rib_ys):
+            rib_h = 0.245 if yr <= 0.50 else 0.195
+            rib_zc = -0.145 if yr <= 0.50 else -0.180
             objs.append(
                 _make_chamfered_box(
                     f"lp_ext_rib_{side}_{idx_r}",
-                    (0.032, 0.045, 0.24),
-                    _rp(side * 0.268, yr, -0.125),
+                    (0.030, 0.044, rib_h),
+                    _rp(side * 0.254, yr, rib_zc),
                     rot_rail,
                     armor_dark,
                     bevel=0.003,
                     smooth=False,
                 )
             )
+        for idx_l, yl in enumerate(led_ys):
+            led_z = -0.110 if yl <= 0.50 else -0.155
+            objs.append(
+                _make_chamfered_box(
+                    f"lp_chevron_led_{side}_{idx_l}",
+                    (0.011, 0.20, 0.018),
+                    _rp(side * 0.258, yl, led_z),
+                    rot_rail,
+                    amber_led if yl >= 3.0 else cyan_led,
+                    bevel=0.002,
+                    smooth=False,
+                )
+            )
 
-    objs.append(_make_chamfered_box("lp_muzzle_chin_lip", (0.42, 0.095, 0.052), _rp(0.0, 0.76, -0.305), rot_rail, amber_trim, 0.005))
+        # Front Flared Muzzle Exit Collar (`発射口マズル`, y_rail = +4.54 m) + Hazard Amber Armor
+        objs.append(
+            _make_chamfered_box(
+                f"lp_muzzle_cheek_amber_{side}",
+                (0.056, 0.16, 0.235),
+                _rp(side * 0.264, 4.56, -0.142),
+                rot_rail,
+                amber_trim,
+                bevel=0.005,
+            )
+        )
+        # Front hydraulic shuttle arrestor shock absorbers at muzzle end
+        objs.append(_make_cylinder_between(f"lp_arrestor_cyl_{side}", _rp(side * 0.105, 4.32, -0.224), _rp(side * 0.105, 4.56, -0.224), 0.028, 0.028, armor_dark, 16))
+        objs.append(_make_chamfered_box(f"lp_muzzle_stop_{side}", (0.054, 0.055, 0.054), _rp(side * 0.105, 4.30, -0.222), rot_rail, rubber_pad, 0.004))
 
-    # 3. Twin Precision Linear Catapult Guide Rails + Electromagnetic Stator Coils + Rear Pneumatic Breech Cylinders
-    for side in (-1, 1):
-        objs.append(_make_cylinder_between(f"lp_guide_rail_{side}", _rp(side * 0.105, -0.94, -0.228), _rp(side * 0.105, 0.84, -0.228), 0.016, 0.016, steel_rail, 16))
-        # Front rubber shuttle arrestor stop blocks at muzzle exit
-        objs.append(_make_chamfered_box(f"lp_muzzle_stop_{side}", (0.048, 0.055, 0.048), _rp(side * 0.105, 0.82, -0.222), rot_rail, rubber_pad, 0.004))
-        # Rear high-pressure pneumatic accumulator tanks at breech end
-        objs.append(_make_cylinder_between(f"lp_pneumatic_tank_{side}", _rp(side * 0.135, -1.06, -0.215), _rp(side * 0.135, -0.62, -0.215), 0.054, 0.054, armor_dark, 20))
+        # Full-length 5.72 m polished chrome linear guide rails (`y_rail = -1.12 .. +4.60 m`)
+        objs.append(_make_cylinder_between(f"lp_guide_rail_{side}", _rp(side * 0.105, -1.12, -0.226), _rp(side * 0.105, 4.60, -0.226), 0.017, 0.017, steel_rail, 16))
 
-    objs.append(_make_chamfered_box("lp_breech_block", (0.46, 0.12, 0.26), _rp(0.0, -0.98, -0.175), rot_rail, armor_dark, 0.008))
+        # Rear high-pressure pneumatic accumulator cylinders flanking the breech (`y_rail = -1.30 .. -0.36 m`)
+        objs.append(_make_cylinder_between(f"lp_pneumatic_tank_{side}", _rp(side * 0.145, -1.30, -0.220), _rp(side * 0.145, -0.36, -0.220), 0.058, 0.058, armor_dark, 20))
+        objs.append(_make_cylinder_between(f"lp_tank_cap_{side}", _rp(side * 0.145, -1.34, -0.220), _rp(side * 0.145, -1.30, -0.220), 0.042, 0.056, gunmetal, 20))
 
-    for idx_c in range(11):
-        yc = -0.80 + idx_c * 0.15
-        objs.append(_make_chamfered_box(f"lp_stator_coil_{idx_c}", (0.15, 0.075, 0.024), _rp(0.0, yc, -0.248), rot_rail, armor_dark, 0.003, False))
+    objs.append(_make_chamfered_box("lp_muzzle_chin_lip", (0.48, 0.16, 0.058), _rp(0.0, 4.57, -0.312), rot_rail, amber_trim, 0.006))
+    objs.append(_make_chamfered_box("lp_breech_block", (0.48, 0.15, 0.27), _rp(0.0, -1.18, -0.175), rot_rail, armor_dark, 0.008))
+    objs.append(_make_chamfered_box("lp_breech_amber_bumper", (0.38, 0.05, 0.08), _rp(0.0, -1.26, -0.195), rot_rail, amber_trim, 0.005))
 
-    # 4. Articulated Sliding Catapult Shuttle Sled (`launcher_shuttle` Empty at rail pivot -> slides along +Y_rail!)
+    # 30 Linear Electromagnetic Stator Coils spanning the entire 5.5 m acceleration channel
+    for idx_c in range(30):
+        yc = -0.96 + idx_c * 0.182
+        mat_c = copper_coil if idx_c % 2 == 0 else armor_dark
+        objs.append(_make_chamfered_box(f"lp_stator_coil_{idx_c}", (0.145, 0.110, 0.024), _rp(0.0, yc, -0.248), rot_rail, mat_c, 0.003, False))
+
+    # 3. Articulated High-Speed Sliding Catapult Shuttle Carriage (`launcher_shuttle` Empty at rail pivot)
     shuttle_piv = bpy.data.objects.new("launcher_shuttle", None)
     shuttle_piv.location = piv
     shuttle_piv.rotation_euler = rot_rail
     bpy.context.collection.objects.link(shuttle_piv)
     objs.append(shuttle_piv)
 
-    sled_body = _make_chamfered_box("lp_shuttle_sled", (0.25, 0.26, 0.042), Vector((0.0, 0.05, -0.212)), rot0, gunmetal, 0.005)
+    sled_body = _make_chamfered_box("lp_shuttle_sled", (0.255, 0.34, 0.044), Vector((0.0, 0.04, -0.212)), rot0, gunmetal, 0.005)
     sled_body.parent = shuttle_piv
     objs.append(sled_body)
 
-    latch_jaw = _make_chamfered_box("lp_shuttle_latch", (0.085, 0.14, 0.036), Vector((0.0, 0.05, -0.184)), rot0, steel_rail, 0.003)
+    latch_jaw = _make_chamfered_box("lp_shuttle_latch", (0.088, 0.16, 0.038), Vector((0.0, 0.05, -0.183)), rot0, steel_rail, 0.003)
     latch_jaw.parent = shuttle_piv
     objs.append(latch_jaw)
 
+    pusher_fin = _make_chamfered_box("lp_shuttle_heel", (0.12, 0.045, 0.052), Vector((0.0, -0.09, -0.172)), rot0, amber_trim, 0.004)
+    pusher_fin.parent = shuttle_piv
+    objs.append(pusher_fin)
+
     for side in (-1, 1):
-        pad = _make_chamfered_box(f"lp_shuttle_pad_{side}", (0.038, 0.22, 0.048), Vector((side * 0.082, 0.06, -0.170)), rot0, rubber_pad, 0.004)
+        pad = _make_chamfered_box(f"lp_shuttle_pad_{side}", (0.040, 0.26, 0.048), Vector((side * 0.084, 0.05, -0.170)), rot0, rubber_pad, 0.004)
         pad.parent = shuttle_piv
         objs.append(pad)
 

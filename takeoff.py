@@ -209,14 +209,17 @@ def _bay():
 
 
 class Takeoff:
-    """Inclined UAV Catapult Launch Port (`発射口`) rail acceleration & muzzle separation (zero bird legs)."""
+    """5.80 m Long-Rail UAV Catapult Launch (`発射口レール`) with C1-continuous flight & FPV camera merge."""
 
-    DURATION = 5.0
-    COCK_START = 0.42
-    FIRE_START = 0.90
-    LIFTOFF = 1.36
-    COCK_OFFSET = -0.09
-    MUZZLE_EXIT_S = 0.78
+    DURATION = 3.80
+    COCK_START = 0.12
+    COCK_END = 0.62
+    FIRE_START = 0.76
+    LIFTOFF = 1.14
+    COCK_OFFSET = -0.34
+    MUZZLE_EXIT_S = 4.38
+    ACCEL_SPAN = 1.35
+    END_HEIGHT = 5.60
 
     def __init__(self, app):
         self.cam = app.cam
@@ -234,9 +237,15 @@ class Takeoff:
         self.y_exit = self.MUZZLE_EXIT_S * self.scale * math.cos(self.pitch_rad)
         self.z_exit = self.pivot_h + self.MUZZLE_EXIT_S * self.scale * math.sin(self.pitch_rad)
 
+        stroke = self.MUZZLE_EXIT_S - self.COCK_OFFSET
+        rail_dt = self.LIFTOFF - self.FIRE_START
+        self.v_rail_exit = (stroke * 1.84 / rail_dt) * self.scale
+        self.vy_exit = self.v_rail_exit * math.cos(self.pitch_rad)
+        self.vz_exit = self.v_rail_exit * math.sin(self.pitch_rad)
+
         # Integrate forward run backwards from first playable position so mode swap never teleports.
         self.room = app.world_root.attach_new_node("launch")
-        self.room.set_pos(0, -self._travel(self.DURATION), self.state.pos[2] - 3.8)
+        self.room.set_pos(0, -self._travel(self.DURATION), self.state.pos[2] - self.END_HEIGHT)
         self.table = bay.table.copy_to(self.room)
         self.table.set_bin("fixed", 6)
 
@@ -262,34 +271,46 @@ class Takeoff:
         self.hall.set_shader_input("plate", texture("hangar"))
 
     def _rail_s(self, t: float) -> float:
-        """Catapult shuttle displacement along the +14 deg steel guide rails (meters, unscaled)."""
+        """Catapult shuttle displacement along the 5.80 m steel guide rails (meters, unscaled)."""
         if t < self.COCK_START:
             return 0.0
         if t < self.FIRE_START:
-            cock = smooth((t - self.COCK_START) / (self.FIRE_START - self.COCK_START))
+            cock = smooth((t - self.COCK_START) / (self.COCK_END - self.COCK_START))
             return self.COCK_OFFSET * cock
         if t <= self.LIFTOFF:
             u = (t - self.FIRE_START) / (self.LIFTOFF - self.FIRE_START)
-            return self.COCK_OFFSET + (self.MUZZLE_EXIT_S - self.COCK_OFFSET) * (u * u)
-        # Shuttle hits front rubber muzzle arrestor stops and damps slightly while bird flies free!
+            # Initial pneumatic breech pop (0.16*u) + sustained linear EM rail acceleration (0.84*u^2)
+            return self.COCK_OFFSET + (self.MUZZLE_EXIT_S - self.COCK_OFFSET) * (0.16 * u + 0.84 * u * u)
+        # Shuttle slams into front hydraulic muzzle arrestors (+0.05 m compression) and recoils to rest
         over = t - self.LIFTOFF
-        recoil = 0.045 * math.sin(min(math.pi, over * 9.0)) * math.exp(-over * 4.0)
-        return self.MUZZLE_EXIT_S - recoil
+        crush = 0.055 * math.sin(over * 18.0) * math.exp(-over * 6.5)
+        settle_back = 0.08 * smooth(over / 0.55)
+        return self.MUZZLE_EXIT_S + crush - settle_back
 
     def _travel(self, t: float) -> float:
-        """Continuous Y position of the bird in `self.room` space across rail stroke -> free flight."""
+        """C1 velocity-continuous Y position of the bird in `self.room` across rail stroke -> cruise."""
         if t <= self.LIFTOFF:
             return self._rail_s(t) * self.scale * math.cos(self.pitch_rad)
         dt = t - self.LIFTOFF
-        v_exit = (
-            2.0
-            * (self.MUZZLE_EXIT_S - self.COCK_OFFSET)
-            / (self.LIFTOFF - self.FIRE_START)
-            * self.scale
-            * math.cos(self.pitch_rad)
-        )
-        u = min(1.0, dt / 2.0)
-        return self.y_exit + v_exit * dt + (self.state.speed - v_exit) * (2 * u**3 - u**4 + max(0.0, dt - 2.0))
+        span = self.ACCEL_SPAN
+        if dt <= span:
+            u = dt / span
+            ramp_int = span * (u**3 - 0.5 * u**4)
+        else:
+            ramp_int = 0.5 * span + (dt - span)
+        return self.y_exit + self.vy_exit * dt + (self.state.speed - self.vy_exit) * ramp_int
+
+    def _height(self, t: float, rail_s: float) -> float:
+        """C1 slope-continuous Z altitude matching the +12.5 deg rail exit tangent and leveling off cleanly."""
+        if t <= self.LIFTOFF:
+            return self.pivot_h + rail_s * self.scale * math.sin(self.pitch_rad)
+        fly = t - self.LIFTOFF
+        span = self.DURATION - self.LIFTOFF
+        w = min(1.0, max(0.0, fly / span))
+        h00 = 2.0 * w**3 - 3.0 * w**2 + 1.0
+        h10 = w**3 - 2.0 * w**2 + w
+        h01 = -2.0 * w**3 + 3.0 * w**2
+        return h00 * self.z_exit + h10 * (span * self.vz_exit) + h01 * self.END_HEIGHT
 
     def _thruster(self, t: float) -> None:
         if t < self.COCK_START:
@@ -297,10 +318,10 @@ class Takeoff:
             return
         self.effects.drive.show()
         if t < self.FIRE_START:
-            spool = 0.22 * smooth((t - self.COCK_START) / (self.FIRE_START - self.COCK_START))
+            spool = 0.30 * smooth((t - self.COCK_START) / (self.FIRE_START - self.COCK_START))
             self.effects.set_power(spool, t)
         else:
-            burn = smooth((t - self.FIRE_START) / 0.16) * (1.0 - smooth((t - 2.85) / 0.70))
+            burn = smooth((t - self.FIRE_START) / 0.10) * (1.0 - smooth((t - 2.65) / 0.65))
             self.effects.set_power(burn, t)
 
     def pose(self, t: float) -> float:
@@ -309,65 +330,73 @@ class Takeoff:
             self.shuttle.set_pos(self.shuttle_origin + self.rail_dir * rail_s)
 
         travel = self._travel(t)
-        opening = smooth((t - 0.39) / 1.98)
-        outside = smooth((travel - 11.0) / 18.0)
+        opening = smooth((t - 0.04) / 1.25)
+        outside = smooth((travel - 13.0) / 16.0)
         self.hall.set_shader_input("opening", opening)
         self.hall.set_shader_input("travel", travel)
         for side, door in zip((-1, 1), self.doors):
             door.set_pos(side * (3.78 + 7.75 * opening), 22, 0)
-        self.back.set_shader_input("opacity", 1 - smooth((t - 0.09) / 0.50))
-        if t > 0.59:
+        self.back.set_shader_input("opacity", 1.0 - smooth((t - 0.05) / 0.42))
+        if t > 0.48:
             self.back.hide()
 
+        height = self._height(t, rail_s)
         fly = max(0.0, t - self.LIFTOFF)
         if t <= self.LIFTOFF:
-            height = self.pivot_h + rail_s * self.scale * math.sin(self.pitch_rad)
             pitch = RAIL_PITCH_DEG
-            bank = 0.0
+            spool_buzz = 0.24 * math.sin(t * 54.0) * smooth((t - self.COCK_END) / 0.14)
+            bank = spool_buzz
         else:
-            v_z = (
-                2.0
-                * (self.MUZZLE_EXIT_S - self.COCK_OFFSET)
-                / (self.LIFTOFF - self.FIRE_START)
-                * self.scale
-                * math.sin(self.pitch_rad)
-            )
-            climb = 1.0 - max(0.0, 1.0 - fly / 1.84) ** 2
-            ballistic_z = self.z_exit + v_z * fly * math.exp(-fly * 1.4)
-            height = ballistic_z + (3.8 - ballistic_z) * climb
-            settle = smooth(fly / 1.35)
-            pitch = RAIL_PITCH_DEG * (1.0 - settle) + self.state.pitch_deg * settle
-            bank = 3.2 * (smooth(fly / 0.55) - smooth((fly - 0.55) / 0.80))
+            # Aerodynamic nose-settle off the rail -> crisp booster climb -> smooth trim into cruise pitch
+            nose_dip = -4.6 * (smooth(fly / 0.26) - smooth((fly - 0.34) / 0.62))
+            trim = smooth((fly - 0.52) / 1.55)
+            pitch = RAIL_PITCH_DEG * (1.0 - trim) + self.state.pitch_deg * trim + nose_dip
+            # Natural damped roll oscillation as foam gull-wings catch free air off the muzzle
+            bank = 4.4 * math.sin(fly * 6.4) * math.exp(-fly * 2.2)
 
         eye = self.room.get_pos() + Vec3(0.0, travel, height)
         self.table.set_shader_input("heading", 0.0)
-        self.table.set_shader_input("contact", 1.0)
+        self.table.set_shader_input("contact", 1.0 - smooth((t - self.FIRE_START) / 0.35))
         self._thruster(t)
 
-        orbit = smooth(t / 1.97)
-        self.lamps.set_h(self.start_h * (1 - orbit))
-        amount = 1 - smooth((t - 3.42) / (self.DURATION - 3.42))
-        self.lens.set_fov(self.start_fov + (66 - self.start_fov) * orbit + 12 * (1 - amount))
-        if t < 3.2:
-            self.bird.set_pos(eye)
-            self.bird.set_hpr(0, pitch, bank)
-            h = self.start_h * (1 - orbit)
-            settle_cam = smooth((t - 2.12) / 1.05)
-            look_up = smooth((t - 0.82) / 0.58) - smooth((t - 1.42) / 0.94)
-            p = -7.74 * (1 - settle_cam) + (CHASE_PITCH + self.state.pitch_deg) * settle_cam + 3.8 * look_up
-            q = Quat()
-            q.set_hpr((h, self.state.pitch_deg * settle_cam, 0))
-            lag = smooth(fly / 0.55) - smooth((fly - 0.55) / 1.28)
-            base_h = self.pivot_h
-            offset = Vec3(
-                -0.47 * (1 - orbit),
-                -4.45 - 2.05 * orbit - 0.75 * lag,
-                (1.2 - base_h) * (1 - orbit) + 1.58 * orbit - 0.48 * lag,
-            )
-            self.cam.set_pos(eye + q.xform(offset))
-            self.cam.set_hpr(h, p, 0)
+        # Single C1-continuous camera trajectory from Hangar framing -> low rail chase -> head DJI FPV lens!
+        orbit = smooth(t / 0.74)
+        self.lamps.set_h(self.start_h * (1.0 - orbit))
+        g_surge = smooth((t - self.FIRE_START) / 0.22) * (1.0 - smooth((t - 1.55) / 0.85))
+        fpv = smooth((t - 2.36) / (self.DURATION - 2.44))
+
+        self.bird.set_pos(eye)
+        self.bird.set_hpr(0.0, pitch, bank * (1.0 - fpv))
+        if fpv < 0.86:
+            self.bird.show()
         else:
-            follow_camera(self.cam, self.bird, eye, (0, self.state.pitch_deg, 0), amount)
+            self.bird.hide()
+
+        h = self.start_h * (1.0 - orbit) * (1.0 - fpv)
+        rail_rumble = (
+            0.026 * math.sin(t * 68.0) * smooth((t - self.FIRE_START) / 0.08)
+            if self.FIRE_START < t < self.LIFTOFF
+            else 0.0
+        )
+        chase_dist = (4.45 + 1.45 * orbit + 2.25 * g_surge) * (1.0 - fpv)
+        over_crest = 0.64 * (math.sin(math.pi * fpv) ** 0.85)
+        chase_lift = (
+            (1.20 - self.pivot_h) * (1.0 - orbit) + 1.38 * orbit - 0.26 * g_surge
+        ) * (1.0 - fpv) + over_crest + rail_rumble
+        lateral_x = -0.47 * (1.0 - orbit) * (1.0 - fpv)
+
+        aim_q = Quat()
+        aim_q.set_hpr((h, pitch * 0.45 * orbit * (1.0 - fpv) + self.state.pitch_deg * fpv, 0.0))
+        self.cam.set_pos(eye + aim_q.xform(Vec3(lateral_x, -chase_dist, chase_lift)))
+
+        rail_glance = 5.4 * (smooth((t - 0.35) / 0.45) - smooth((t - 1.45) / 0.80))
+        chase_p = -7.74 * (1.0 - orbit) + (CHASE_PITCH + pitch * 0.72) * orbit + rail_glance
+        cam_p = chase_p * (1.0 - fpv) + self.state.pitch_deg * fpv
+        cam_r = -bank * 0.32 * (1.0 - fpv)
+        self.cam.set_hpr(h, cam_p, cam_r)
+
+        chase_fov = self.start_fov + (66.0 - self.start_fov) * orbit + 8.5 * g_surge
+        self.lens.set_fov(chase_fov * (1.0 - fpv) + 78.0 * fpv)
         return outside
 
     def destroy(self):

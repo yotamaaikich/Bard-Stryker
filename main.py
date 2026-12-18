@@ -810,8 +810,8 @@ class BirdStrikerApp(ShowBase):
                 return task.cont
 
         if self.mode == "HANGAR":
-            amplitude = 3.0 if self.hangar_step == 0 else 23.0
-            desired = 119.0 + math.sin(task.time * 0.48) * amplitude
+            amplitude = 2.2 if self.hangar_step == 0 else 10.5
+            desired = -38.0 + math.sin(task.time * 0.48) * amplitude
             current = self.bay.heading
             self.bay.turn(current + (desired - current) * min(1.0, dt * 6.0))
             return task.cont

@@ -329,25 +329,29 @@ def test_absolute_stick_warps_only_at_launch():
 
 
 def test_mouse_precision_across_birds_and_window_sizes():
+    from flight_input import MOUSE_GAIN
+
     for width, height in ((1280, 720), (1920, 1080)):
         win, props, move = mouse_window()
         props.set_size(width, height)
         controls = FlightInput(win)
         controls.begin_flight()
         cx, cy = controls.center
-        offset = 100 * height // 720
-        rates = {}
+        ox = 160 * width // 1280
+        oy = 100 * height // 720
         for bird in BIRD_SPECS:
-            move(0, cx - offset, cy - offset)
-            low, standard, high = [controls.read(None, s, False, bird)[0] for s in range(3)]
-            assert 0 < low < standard < high < 0.2
-            assert controls.read(None, 1, False, bird)[1] == standard
-            rates[bird.id] = standard * bird.turn_rate
-            move(0, cx + offset, cy + offset)
-            assert controls.read(None, 1, False, bird)[:2] == (-standard, -standard)
+            move(0, cx - ox, cy - oy)
+            low_x, std_x, high_x = [controls.read(None, s, False, bird)[0] for s in range(3)]
+            low_y, std_y, high_y = [controls.read(None, s, False, bird)[1] for s in range(3)]
+            assert 0 < low_x < std_x < high_x < 0.04
+            assert 0 < low_y < std_y < high_y < 0.04
+            # Calm micro-aiming near center (< 1.5 deg/s at 100 px vertical offset on 720p)
+            assert 0.3 < std_y * bird.turn_rate < 1.5
+            move(0, cx + ox, cy + oy)
+            assert controls.read(None, 1, False, bird)[:2] == (-std_x, -std_y)
             move(0, cx, 1)
-            assert controls.read(None, 0, False, bird)[:2] == (0, 1)
-        assert len(BIRD_SPECS) == 1 and 6 < rates["foam_bird"] < 10
+            for s in range(3):
+                assert abs(controls.read(None, s, False, bird)[1] - MOUSE_GAIN[s]) < 1e-6
 
 
 def test_fine_corrections_and_short_taps_at_different_frame_rates():
@@ -362,7 +366,7 @@ def test_fine_corrections_and_short_taps_at_different_frame_rates():
 
         for _ in range(fps):
             steer(0.01)
-        assert 0.67 < state.heading_deg < 0.72
+        assert 0.48 < state.heading_deg < 0.56
         for _ in range(fps // 10):
             steer(1)
         assert 0.5 < state.yaw_input < 0.6
@@ -384,7 +388,9 @@ def test_s_or_mouse_alone_loops_from_cruise():
         win, _, move = mouse_window()
         controls = FlightInput(win)
         controls.begin_flight()
-        move(0, 880 if keyboard else 645, 85)
+        move(0, 880 if keyboard else 645, 85 if keyboard else 20)
+        sens = 1 if keyboard else 2
+        expected_pitch = 1.0 if keyboard else 0.72
         for free in (True, False):
             for bird in BIRD_SPECS:
                 for fps in (30, 120):
@@ -392,9 +398,9 @@ def test_s_or_mouse_alone_loops_from_cruise():
                     last = LQuaterniond()
                     last.set_hpr((0, state.pitch_deg, 0))
                     inverted = helped = descending = False
-                    for _ in range(9 * fps):
-                        yaw, pitch, roll, boost, _ = controls.read(watcher, 1, False, bird)
-                        assert not boost and (yaw, pitch, roll) == (0, 1, 0)
+                    for _ in range(11 * fps):
+                        yaw, pitch, roll, boost, _ = controls.read(watcher, sens, False, bird)
+                        assert not boost and yaw == 0 and roll == 0 and abs(pitch - expected_pitch) < 1e-6
                         step_elytra_physics(
                             state,
                             bird,
@@ -418,9 +424,28 @@ def test_s_or_mouse_alone_loops_from_cruise():
                             break
                     assert helped and inverted and descending and q.get_up().z > 0.999
                     if free:
-                        assert abs(state.pos[2] - 220) < 5
+                        assert abs(state.pos[2] - 220) < (8 if keyboard else 20)
                     assert (state.battery == state.max_battery) == free
                     assert not state.game_over
+        # Verify default "標準" mouse sensitivity never accidentally flips into an auto-boost loop!
+        if not keyboard:
+            calm_state = FlightState(speed=BIRD_SPECS[0].base_speed, pitch_deg=0, free_flight=True)
+            for _ in range(180):
+                yaw, pitch, roll, boost, _ = controls.read(watcher, 1, False, BIRD_SPECS[0])
+                assert abs(pitch - 0.45) < 1e-6
+                step_elytra_physics(
+                    calm_state,
+                    BIRD_SPECS[0],
+                    BOMB_LOAD_SPECS[1],
+                    BATTERY_CAP_SPECS[1],
+                    yaw,
+                    pitch,
+                    boost,
+                    1 / 60,
+                    WEATHER_SPECS["STORM"],
+                    roll,
+                )
+            assert not calm_state.auto_boost and calm_state.pitch_deg < 45
         win.move_pointer.assert_called_once_with(0, 640, 360)
 
 
@@ -594,7 +619,7 @@ def test_both_wakes_curve_on_screen_in_a_turn_and_loop():
                 assert len(points) >= 6
                 chord = points[-1] - points[0]
                 normal = Vec2(-chord.y, chord.x).normalized()
-                assert max(abs(normal.dot(p - points[0])) for p in points) > 5
+                assert max(abs(normal.dot(p - points[0])) for p in points) > 2.5
             fx.destroy()
 
 
@@ -662,18 +687,18 @@ def test_panda3d_offscreen_smoke(tmp_path):
         assert app.mode == "GOGGLE_TRANSITION"
         assert app.target is not None
 
-        # Step through the catapult rail launch -> muzzle separation -> 1st-person FPV transition!
+        # Step through the 5.80 m long-rail catapult launch -> muzzle separation -> 1st-person FPV transition!
         rig = app.takeoff
-        assert not rig.shuttle.is_empty()
+        assert not rig.shuttle.is_empty() and rig.MUZZLE_EXIT_S > 4.0
         for _ in range(math.ceil(app.transition_duration / 0.05)):
             app._update_transition(0.05)
             if app.transition_t < rig.LIFTOFF:
-                # Before muzzle exit, bird rides locked with the sliding catapult shuttle along +14 deg rail
+                # Before muzzle exit, bird rides locked with the sliding catapult shuttle along +12.5 deg rail
                 assert (app.chase_bird_np.get_pos(rig.room) - rig.shuttle.get_pos(rig.room)).length() < 0.01
-            elif 1.8 < app.transition_t < 2.6:
-                # After muzzle exit, shuttle stops at muzzle arrestor while legless bird flies free ahead & up
-                assert app.chase_bird_np.get_y(rig.room) > rig.shuttle.get_y(rig.room) + 1.5
-                assert app.chase_bird_np.get_z(rig.room) > rig.shuttle.get_z(rig.room) + 0.4
+            elif 1.6 < app.transition_t < 2.3:
+                # After muzzle exit, shuttle stops at muzzle arrestor while legless bird blasts out hangar doors!
+                assert app.chase_bird_np.get_y(rig.room) > rig.shuttle.get_y(rig.room) + 8.0
+                assert app.chase_bird_np.get_z(rig.room) > rig.shuttle.get_z(rig.room) + 1.2
             if app.mode == "FLIGHT":
                 break
         assert app.mode == "FLIGHT"

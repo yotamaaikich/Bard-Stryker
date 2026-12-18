@@ -250,8 +250,7 @@ class Interface:
             word(root, self.jp, val_txt, x + w, z, 0.049, WHITE, RIGHT)
             rect(root, x, z - 0.046, w, 0.0025, HAIR)
         word(root, self.jp, "W / S  上下     A / D  ロール     Space  加速", x, -0.385, 0.04, STEEL)
-        pull = "下" if a.invert_y else "上"
-        word(root, self.jp, f"S 長押し・マウスを大きく{pull}へ　宙返り", x, -0.51, 0.044, GOLD)
+        word(root, self.jp, "S 長押し  宙返り      V・中央クリック  視点変更", x, -0.51, 0.044, GOLD)
         self.button(root, "戻る", x, -0.746, 0.312, 0.153, partial(self.toggle, "free"), align=CENTER)
         self.button(
             root,
