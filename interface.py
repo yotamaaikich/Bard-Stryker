@@ -233,37 +233,21 @@ class Interface:
             True,
         )
 
-    def _cycle_free(self, direction):
-        a = self.app
-        a.bird_idx = (a.bird_idx + direction) % len(BIRD_SPECS)
-        a.bay.select(a.selected_bird, 0)
-        self.hangar()
-
     def _free_setup(self, root):
         a, x, w = self.app, -1.57, 1.05
         word(root, self.jp, "自由飛行", x, 0.638, 0.093)
         rect(root, x, 0.546, w, 0.005, GOLD)
         word(root, self.jp, "電力無制限     輸送機・採点なし", x, 0.435, 0.043, STEEL)
-        word(root, self.jp, "機体", x, 0.307, 0.039, STEEL)
-        rect(root, x, 0.128, w, 0.151, (0.055, 0.09, 0.128, 0.75))
-        for offset, symbol, sign in ((0, "<", -1), (w - 0.15, ">", 1)):
-            self.button(
-                root,
-                symbol,
-                x + offset,
-                0.204,
-                0.15,
-                0.15,
-                partial(self._cycle_free, sign),
-                active=False,
-                align=CENTER,
-                size=0.06,
+        for i, (label, val_txt) in enumerate(
+            (
+                ("機体", a.selected_bird.name_jp),
+                ("地形", FLIGHT_TERRAIN.name_jp),
+                ("天候", FLIGHT_WEATHER.name_jp),
             )
-        word(root, self.jp, a.selected_bird.name_jp, x + w / 2, 0.187, 0.048, WHITE, CENTER)
-        for i, (label, spec) in enumerate((("地形", FLIGHT_TERRAIN), ("天候", FLIGHT_WEATHER))):
-            z = -0.025 - 0.135 * i
+        ):
+            z = 0.185 - 0.135 * i
             word(root, self.jp, label, x, z, 0.041, STEEL)
-            word(root, self.jp, spec.name_jp, x + w, z, 0.049, WHITE, RIGHT)
+            word(root, self.jp, val_txt, x + w, z, 0.049, WHITE, RIGHT)
             rect(root, x, z - 0.046, w, 0.0025, HAIR)
         word(root, self.jp, "W / S  上下     A / D  ロール     Space  加速", x, -0.385, 0.04, STEEL)
         pull = "下" if a.invert_y else "上"
@@ -381,23 +365,19 @@ class Interface:
         fade(root, -1.78, -0.26, -2.0, 2.0, 0.78, 0.0)
         fade(root, -4, 4, -1.0, -0.48, 0.89, 0.0, True)
         fade(root, -4, 4, -3.0, -1.0, 0.91, 0.89, True)
-        title = ("機体選択", "搭載量", "バッテリー", "出撃確認")[step - 1]
+        title = ("搭載量", "バッテリー", "出撃確認")[step - 1]
         word(root, self.jp, title, x, 0.635, 0.093)
-        word(root, self.digits, f"0{step}    /    04", x + w, 0.65, 0.047, STEEL, RIGHT)
-        for i in range(4):
-            rect(root, x + i * w / 4, 0.544, w / 4 - 0.012, 0.009, GOLD if i < step else HAIR)
-        if step < 4:
+        word(root, self.digits, f"0{step}    /    03", x + w, 0.65, 0.047, STEEL, RIGHT)
+        for i in range(3):
+            rect(root, x + i * w / 3, 0.544, w / 3 - 0.012, 0.009, GOLD if i < step else HAIR)
+        if step < 3:
             choices, selection, select = (
-                (BIRD_SPECS, a.bird_idx, a._select_bird),
                 (BOMB_LOAD_SPECS, a.bomb_idx, a._select_bomb),
                 (BATTERY_CAP_SPECS, a.battery_idx, a._select_battery),
             )[step - 1]
             for i, item in enumerate(choices):
                 z = 0.374 - i * 0.226
                 if step == 1:
-                    name = item.name_jp
-                    detail = f"最高記録   {a.high_scores[item.id]:,} pt"
-                elif step == 2:
                     name = item.name_jp
                     detail = f"消費電力   ×{item.energy_multiplier:.2f}"
                 else:
@@ -407,9 +387,7 @@ class Interface:
                 word(root, self.jp, name, x + 0.05, z + 0.014, 0.049)
                 word(root, self.jp, detail, x + 0.05, z - 0.058, 0.034, GOLD if i == selection else STEEL)
                 rect(root, x, z - 0.106, w, 0.002, HAIR)
-            if step == 1:
-                word(root, self.jp, b.description, x, -0.33, 0.041, STEEL)
-            if step == 3:
+            if step == 2:
                 word(root, self.jp, f"連続ブースト   約 {boost_seconds:.1f} 秒", x, -0.326, 0.043, GOLD)
                 word(root, self.jp, "電力が切れても滑空できます", x, -0.427, 0.039, STEEL)
         else:
@@ -431,7 +409,7 @@ class Interface:
         self.button(root, "戻る", x, -0.769, 0.312, 0.153, a._prev_hangar_step, align=CENTER)
         self.button(
             root,
-            ("この機体に決定", "次へ", "次へ", "出撃する")[step - 1],
+            ("次へ", "次へ", "出撃する")[step - 1],
             x + 0.339,
             -0.769,
             w - 0.339,
@@ -439,20 +417,12 @@ class Interface:
             a._next_hangar_step,
             primary=True,
         )
-        word(root, self.digits, f"BS-0{a.bird_idx + 1}", -0.23, -0.753, 0.042, GOLD)
+        word(root, self.digits, "BS-01", -0.23, -0.753, 0.042, GOLD)
         word(root, self.digits, b.name_en, -0.23, -0.872, 0.084)
         stats = (
-            (
-                ("最高速度", f"{b.max_speed:.0f} m/s"),
-                ("旋回速度", f"{b.turn_rate:.0f}°/s"),
-                ("耐久値", f"{b.max_durability:.0f}"),
-            )
-            if step == 1
-            else (
-                ("通常消費", f"{drain:.2f} Wh/s"),
-                ("搭載量", f"{load.bomb_count}"),
-                ("電力上限", f"{cell.capacity:.0f} Wh"),
-            )
+            ("通常消費", f"{drain:.2f} Wh/s"),
+            ("搭載量", f"{load.bomb_count}"),
+            ("電力上限", f"{cell.capacity:.0f} Wh"),
         )
         for i, (label, value) in enumerate(stats):
             right = 0.821 + 0.38 * i

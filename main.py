@@ -86,7 +86,7 @@ class BirdStrikerApp(ShowBase):
         self.third_person = False
         self.view_mix = 0.0
         self.takeoff = None
-        self.hangar_step = 0  # 0: Game Intro, 1: Bird, 2: Bombs, 3: Battery Cap, 4: Confirm & Launch
+        self.hangar_step = 0  # 0: Game Intro, 1: Bombs, 2: Battery Cap, 3: Confirm & Launch
 
         # Runtime state
         self.mode = "HANGAR"
@@ -138,22 +138,25 @@ class BirdStrikerApp(ShowBase):
         self.taskMgr.add(self._update_task, "bird_striker_update")
 
     def _load_high_scores(self) -> dict[str, int]:
-        scores = {b.id: 0 for b in BIRD_SPECS}
+        bird_id = BIRD_SPECS[0].id
+        best = 0
         try:
             with open(self.highscore_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                by_bird = data.get("by_bird", {})
-                if isinstance(by_bird, dict):
-                    for b in BIRD_SPECS:
-                        scores[b.id] = max(0, int(by_bird.get(b.id, 0)))
+                if isinstance(data, dict):
+                    best = max(best, int(data.get("high_score", 0) or 0))
+                    by_bird = data.get("by_bird", {})
+                    if isinstance(by_bird, dict):
+                        for val in by_bird.values():
+                            best = max(best, int(val or 0))
         except (OSError, ValueError, TypeError):
             pass
-        return scores
+        return {bird_id: max(0, best)}
 
     def _save_high_scores(self) -> None:
         try:
             with open(self.highscore_path, "w", encoding="utf-8") as f:
-                json.dump({"by_bird": self.high_scores}, f, indent=2)
+                json.dump({"high_score": self.current_high_score, "by_bird": self.high_scores}, f, indent=2)
         except OSError:
             pass
 
@@ -264,7 +267,7 @@ class BirdStrikerApp(ShowBase):
             self.bay.layout(aspect, self.cam, self.camLens)
 
     def _jump_to_step(self, step: int):
-        self.hangar_step = max(0, min(4, step))
+        self.hangar_step = max(0, min(3, step))
         self._refresh_hangar_ui()
 
     def _prev_hangar_step(self):
@@ -273,15 +276,11 @@ class BirdStrikerApp(ShowBase):
             self._refresh_hangar_ui()
 
     def _next_hangar_step(self):
-        if self.hangar_step < 4:
+        if self.hangar_step < 3:
             self.hangar_step += 1
             self._refresh_hangar_ui()
         else:
             self.start_mission()
-
-    def _select_bird(self, idx: int):
-        self.bird_idx = idx
-        self._refresh_hangar_ui()
 
     def _select_bomb(self, idx: int):
         self.bomb_idx = idx
@@ -378,7 +377,7 @@ class BirdStrikerApp(ShowBase):
 
         self.chase_bird_np = build_mechanical_bird(bird, 0)
         self.chase_bird_np.reparent_to(self.world_root)
-        self.chase_bird_np.set_scale(self.bay.bird.get_sx())
+        self.chase_bird_np.set_scale(self.bay.mount.get_sx())
         self.chase_bird_np.set_pos(*self.state.pos)
         self.chase_bird_np.set_hpr(self.state.heading_deg, self.state.pitch_deg, self.state.roll_deg)
         self.chase_motion = ChaseMotion()
@@ -813,7 +812,7 @@ class BirdStrikerApp(ShowBase):
         if self.mode == "HANGAR":
             amplitude = 3.0 if self.hangar_step == 0 else 23.0
             desired = 119.0 + math.sin(task.time * 0.48) * amplitude
-            current = self.bay.bird.get_h()
+            current = self.bay.heading
             self.bay.turn(current + (desired - current) * min(1.0, dt * 6.0))
             return task.cont
 

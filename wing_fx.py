@@ -23,6 +23,7 @@ from scene_builders import make_box
 # Local coordinates on the outermost primary and two runs of trailing edge
 # from each flight GLB. The bird's transform supplies scale, attitude and bank.
 WINGS = {
+    "foam_bird": ((1.387, -0.180, 0.389), ((0.15, -0.220, 0.245), (0.63, -0.235, 0.343), (1.30, -0.255, 0.363))),
     "falcon": ((2.883, -0.418, 0.345), ((0.52, -0.405, 0.14), (1.52, -0.364, 0.238), (2.52, -0.417, 0.333))),
     "eagle": ((3.385, -0.248, 0.345), ((0.61, -0.516, 0.127), (1.80, -0.41, 0.242), (2.99, -0.276, 0.337))),
     "swallow": ((3.282, -0.93, 0.345), ((0.51, -0.321, 0.143), (1.64, -0.454, 0.246), (2.77, -0.79, 0.337))),
@@ -96,9 +97,11 @@ void main(){
     vec3 across=cross(p3d_Normal,camera_world_position-p3d_Vertex.xyz);
     across/=max(length(across),.00001);
     vec4 v=p3d_Vertex;
-    v.xyz+=across*wing*(.029+.47*age);
-    ribbon=vec3(wing,age,abs(p3d_MultiTexCoord0.x)-1.);
+    v.xyz+=across*wing*(.030+.14*age+.24*age*age);
     gl_Position=p3d_ModelViewProjectionMatrix*v;
+    // Let the camera pass through the trail without a broad white stripe.
+    float visibility=smoothstep(3.,13.,gl_Position.w);
+    ribbon=vec3(wing,age,(abs(p3d_MultiTexCoord0.x)-1.)*visibility);
 }
 """
 
@@ -107,8 +110,8 @@ in vec3 ribbon;
 void main(){
     float x=abs(ribbon.x);
     float density=.60*exp(-x*x*12.)+.40*(1.-smoothstep(.08,1.,x));
-    float alpha=density*pow(max(0.,1.-ribbon.y),2.)*ribbon.z;
-    gl_FragColor=vec4(.92,.99,1.12,alpha*.74);
+    float alpha=density*pow(max(0.,1.-ribbon.y),1.45)*ribbon.z;
+    gl_FragColor=vec4(.95,.98,1.02,alpha*.84);
 }
 """
 
@@ -145,16 +148,16 @@ class Condensation:
         self.node.hide()
 
     def _curve(self, seconds):
-        """Interpolate real wingtip positions in time, newest point first."""
+        """Sample the recorded path. Age only affects opacity and width."""
         path = []
         length = 0.0
         last = len(self.samples) - 1
-        for i, (born, p, strength, drift) in enumerate(self.samples):
-            age = seconds - born
-            path.append((p, age, strength, drift))
+        for i, (born, p, strength) in enumerate(self.samples):
+            age = (seconds - born) / self.LIFE
+            path.append((p, age, strength))
             if i == last or length >= self.DETAIL_LENGTH:
                 continue
-            end, q, end_strength, end_drift = self.samples[i + 1]
+            end, q, end_strength = self.samples[i + 1]
             chord = q - p
             size = chord.length()
             extra = int(min(size, self.DETAIL_LENGTH - length) * self.EXTRA / self.DETAIL_LENGTH)
@@ -173,17 +176,10 @@ class Condensation:
             for j in range(1, extra + 1):
                 t = j / (extra + 1)
                 mid = p + chord * (t * t * (3 - 2 * t)) + (v0 * (1 - t) - v1 * t) * (t * (1 - t))
-                flow = drift + (end_drift - drift) * t
-                path.append((mid, age + t * span, strength + t * (end_strength - strength), flow))
+                path.append((mid, age + t * span / self.LIFE, strength + t * (end_strength - strength)))
+        return path
 
-        # Each section settles in the downwash it was born in. Never rotate
-        # the accumulated wake to match the bird's current bank or camera.
-        return [
-            (p + drift * (0.92 * (1 - math.exp(-34 * age)) + 0.32 * age), age / self.LIFE, strength)
-            for p, age, strength, drift in path
-        ]
-
-    def update(self, tip, seconds, strength, drift):
+    def update(self, tip, seconds, strength):
         if self.samples and seconds < self.samples[0][0]:
             self.samples.clear()
         while self.samples and seconds - self.samples[-1][0] > self.LIFE:
@@ -195,7 +191,7 @@ class Condensation:
                 self.samples.popleft()
             elif len(self.samples) > 1 and self.samples[0][0] - self.samples[1][0] < self.SAMPLE_INTERVAL:
                 self.samples.popleft()
-            self.samples.appendleft((seconds, Point3(tip), strength, Vec3(drift)))
+            self.samples.appendleft((seconds, Point3(tip), strength))
         if len(self.samples) < 2 or not any(s[2] for s in self.samples):
             if not strength:
                 self.samples.clear()
@@ -252,9 +248,9 @@ class WingEffects:
         r = -side * math.degrees(math.atan2(edge.z, math.hypot(edge.x, edge.y)))
         mid = (a + b) / 2
         for parent, thickness, depth, y, color in (
-            (self.upper, 0.032, 0.217, 0.022, (0.117, 0.163, 0.226, 1)),
-            (self.lower, 0.032, 0.217, 0.022, (0.078, 0.116, 0.172, 1)),
-            (self.drive, 0.094, 0.09, 0.021, (0.019, 0.035, 0.054, 1)),
+            (self.upper, 0.010, 0.058, 0.008, (0.12, 0.14, 0.18, 1)),
+            (self.lower, 0.010, 0.058, 0.008, (0.08, 0.10, 0.14, 1)),
+            (self.drive, 0.022, 0.032, 0.008, (0.03, 0.04, 0.06, 1)),
         ):
             part = make_box("edge cover", edge.length() * 0.976, depth, thickness, color)
             part.reparent_to(parent)
@@ -280,13 +276,8 @@ class WingEffects:
         self.vapor = max(strength, self.vapor * math.exp(-dt / 0.14))
         if self.vapor < 0.008:
             self.vapor = 0.0
-        orientation = self.bird.get_quat(self.world)
         for tip, trail in self.trails:
-            # The two tip vortices curl down and in towards the fuselage.
-            drift = -orientation.get_up() - orientation.get_right() * math.copysign(0.38, tip.x)
-            trail.update(
-                self.world.get_relative_point(self.bird, tip), state.flight_seconds, self.vapor, drift
-            )
+            trail.update(self.world.get_relative_point(self.bird, tip), state.flight_seconds, self.vapor)
 
     def destroy(self):
         for _, trail in self.trails:

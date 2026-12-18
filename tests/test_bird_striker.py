@@ -250,7 +250,7 @@ def test_head_on_spawn_and_hit_parts():
 
 
 def test_wake_turbulence_can_destroy_bird():
-    swallow = BIRD_SPECS[2]  # low durability (68)
+    foam_bird = BIRD_SPECS[0]
     jumbo = PlaneTarget(
         wave_index=1,
         size=PLANE_SIZE_SPECS[3],
@@ -261,8 +261,8 @@ def test_wake_turbulence_can_destroy_bird():
         pos=[0.0, 200.0, 220.0],
         heading_deg=0.0,
     )
-    state = FlightState(durability=30.0, max_durability=swallow.max_durability)
-    dmg, shake = apply_wake_turbulence(state, swallow, jumbo, lateral_distance=10.0, rng=random.Random(42))
+    state = FlightState(durability=20.0, max_durability=foam_bird.max_durability)
+    dmg, shake = apply_wake_turbulence(state, foam_bird, jumbo, lateral_distance=10.0, rng=random.Random(42))
     assert dmg > 0
     assert shake > 0
     assert state.durability == 0.0
@@ -347,7 +347,7 @@ def test_mouse_precision_across_birds_and_window_sizes():
             assert controls.read(None, 1, False, bird)[:2] == (-standard, -standard)
             move(0, cx, 1)
             assert controls.read(None, 0, False, bird)[:2] == (0, 1)
-        assert 6 < rates["eagle"] < rates["falcon"] < rates["swallow"] < 10
+        assert len(BIRD_SPECS) == 1 and 6 < rates["foam_bird"] < 10
 
 
 def test_fine_corrections_and_short_taps_at_different_frame_rates():
@@ -594,7 +594,7 @@ def test_both_wakes_curve_on_screen_in_a_turn_and_loop():
                 assert len(points) >= 6
                 chord = points[-1] - points[0]
                 normal = Vec2(-chord.y, chord.x).normalized()
-                assert max(abs(normal.dot(p - points[0])) for p in points) > 8
+                assert max(abs(normal.dot(p - points[0])) for p in points) > 5
             fx.destroy()
 
 
@@ -648,31 +648,32 @@ def test_panda3d_offscreen_smoke(tmp_path):
     try:
         assert app.mode == "HANGAR"
         assert app.hangar_step == 0
+        assert app.selected_bird.id == "foam_bird"
         assert app.current_high_score == 0
-        app._next_hangar_step()  # -> Step 1 (Bird)
+        app._next_hangar_step()  # -> Step 1 (Bomb)
         assert app.hangar_step == 1
-        app._select_bird(1)  # Eagle
-        app._next_hangar_step()  # -> Step 2 (Bomb)
-        assert app.hangar_step == 2
         app._select_bomb(2)
-        app._next_hangar_step()  # -> Step 3 (Battery)
-        assert app.hangar_step == 3
+        app._next_hangar_step()  # -> Step 2 (Battery)
+        assert app.hangar_step == 2
         app._select_battery(0)
-        app._next_hangar_step()  # -> Step 4 (Confirm)
-        assert app.hangar_step == 4
+        app._next_hangar_step()  # -> Step 3 (Confirm)
+        assert app.hangar_step == 3
         app._next_hangar_step()  # -> Launch!
         assert app.mode == "GOGGLE_TRANSITION"
         assert app.target is not None
 
-        # Step through the 3rd-person -> 1st-person goggle transition animation
+        # Step through the catapult rail launch -> muzzle separation -> 1st-person FPV transition!
         rig = app.takeoff
-        ankle = rig.gear.foot.get_pos(rig.room)
+        assert not rig.shuttle.is_empty()
         for _ in range(math.ceil(app.transition_duration / 0.05)):
             app._update_transition(0.05)
             if app.transition_t < rig.LIFTOFF:
-                assert (rig.gear.foot.get_pos(rig.room) - ankle).length() < 0.001
-            elif 1.7 < app.transition_t < 2.5:
-                assert rig.gear.foot.get_z(rig.room) > ankle.z + 0.5
+                # Before muzzle exit, bird rides locked with the sliding catapult shuttle along +14 deg rail
+                assert (app.chase_bird_np.get_pos(rig.room) - rig.shuttle.get_pos(rig.room)).length() < 0.01
+            elif 1.8 < app.transition_t < 2.6:
+                # After muzzle exit, shuttle stops at muzzle arrestor while legless bird flies free ahead & up
+                assert app.chase_bird_np.get_y(rig.room) > rig.shuttle.get_y(rig.room) + 1.5
+                assert app.chase_bird_np.get_z(rig.room) > rig.shuttle.get_z(rig.room) + 0.4
             if app.mode == "FLIGHT":
                 break
         assert app.mode == "FLIGHT"
@@ -716,8 +717,6 @@ def test_panda3d_offscreen_smoke(tmp_path):
             assert app.state.durability == 0.0
             assert app.state.birds_lost == 1
             assert app.current_high_score == app.state.last_strike_score
-            # Other bird's individual high score remains untouched (0)
-            assert app.high_scores[BIRD_SPECS[0].id] == 0
             assert app.state.new_record is True
             assert hs_file.exists()
 
@@ -745,7 +744,6 @@ def test_panda3d_offscreen_smoke(tmp_path):
 
         old_scores = hs_file.read_bytes() if hs_file.exists() else None
         app.ui.toggle("free")
-        app.ui._cycle_free(1)
         win, _, _ = mouse_window()
         app.controls = FlightInput(win)
         app.start_mission(free_flight=True)

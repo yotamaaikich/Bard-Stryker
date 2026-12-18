@@ -6,7 +6,7 @@ import math
 from panda3d.core import NodePath, Quat, TransparencyAttrib, Vec3
 
 from environment import COLOR, shader, texture
-from scene_builders import make_box
+from scene_builders import RAIL_PITCH_DEG, RAIL_PIVOT_Z, make_box
 
 CHASE_PITCH = -6.0
 
@@ -208,56 +208,15 @@ def _bay():
     return deck, door
 
 
-class LandingGear:
-    """Two rigid leg segments per side, driven together on a level perch."""
-
-    def __init__(self, bird, height):
-        self.root = bird.attach_new_node("hips")
-        self.hip = Vec3(0, -0.02, 0.82 * height)
-        self.hock = Vec3(0, -0.18, 0.40 * height)
-        self.ankle = Vec3(0, 0.02, 0.038)
-        self.upper, self.lower = self.hock - self.hip, self.ankle - self.hock
-        self.thigh, self.shin, self.foot = [self.root.attach_new_node(k) for k in ("upper", "lower", "toes")]
-        self.mounts = []
-        for part, pivot in zip((self.thigh, self.shin, self.foot), (self.hip, self.hock, self.ankle)):
-            mount = part.attach_new_node("pivot")
-            mount.set_pos(-pivot)
-            self.mounts.append(mount)
-        self.height = height
-
-    def attach(self, piece):
-        name = piece.get_name()
-        if name.startswith("thigh"):
-            piece.copy_to(self.mounts[0])
-        elif name.startswith(("shin", "pist_", "Cylinder.")):
-            piece.copy_to(self.mounts[1])
-        elif name.startswith(("t1_", "t2_", "cl_", "Sphere")):
-            piece.copy_to(self.mounts[2])
-
-    def bend(self, pitch, forward, rise, tuck):
-        # Solve the knee triangle in the bird's sagittal plane. The feet stay
-        # planted as the body moves forward and down, right up to toe-off.
-        self.root.set_p(-pitch)
-        self.root.set_pos(-self.root.get_quat().xform(Vec3(0, 0, self.height)))
-        d = self.ankle - self.hip - Vec3(0, forward, rise)
-        a, b, c = self.upper.length(), self.lower.length(), d.length()
-        angle = math.atan2(d.y, -d.z)
-        cos_knee = (a * a + c * c - b * b) / (2 * a * c)
-        upper = angle - math.acos(min(1, max(-1, cos_knee)))
-        lower = math.atan2(d.y - a * math.sin(upper), -d.z - a * math.cos(upper))
-        upper += (-2.10 - upper) * tuck
-        lower += (-1.18 - lower) * tuck
-        self.thigh.set_pos(self.hip)
-        self.thigh.set_p(math.degrees(upper - math.atan2(self.upper.y, -self.upper.z)))
-        self.shin.set_pos(self.hip + self.thigh.get_quat().xform(self.upper))
-        self.shin.set_p(math.degrees(lower - math.atan2(self.lower.y, -self.lower.z)))
-        self.foot.set_pos(self.shin.get_pos() + self.shin.get_quat().xform(self.lower))
-        self.foot.set_p(-155 * tuck)
-
-
 class Takeoff:
+    """Inclined UAV Catapult Launch Port (`発射口`) rail acceleration & muzzle separation (zero bird legs)."""
+
     DURATION = 5.0
+    COCK_START = 0.42
+    FIRE_START = 0.90
     LIFTOFF = 1.36
+    COCK_OFFSET = -0.09
+    MUZZLE_EXIT_S = 0.78
 
     def __init__(self, app):
         self.cam = app.cam
@@ -266,14 +225,27 @@ class Takeoff:
         self.effects = app.wing_fx
         self.state = app.state
         bay = app.bay
-        self.start_h = -bay.bird.get_h()
+        self.start_h = -bay.heading
         self.lamps = app.lamp_rig
-        # Integrate the accelerating run backwards from the first playable
-        # position so swapping modes never teleports the player or the sky.
+        self.scale = self.bird.get_sx()
+        self.pitch_rad = math.radians(RAIL_PITCH_DEG)
+        self.rail_dir = Vec3(0.0, math.cos(self.pitch_rad), math.sin(self.pitch_rad))
+        self.pivot_h = RAIL_PIVOT_Z * self.scale
+        self.y_exit = self.MUZZLE_EXIT_S * self.scale * math.cos(self.pitch_rad)
+        self.z_exit = self.pivot_h + self.MUZZLE_EXIT_S * self.scale * math.sin(self.pitch_rad)
+
+        # Integrate forward run backwards from first playable position so mode swap never teleports.
         self.room = app.world_root.attach_new_node("launch")
         self.room.set_pos(0, -self._travel(self.DURATION), self.state.pos[2] - 3.8)
         self.table = bay.table.copy_to(self.room)
         self.table.set_bin("fixed", 6)
+
+        self.launcher = bay.launcher.copy_to(self.room)
+        self.launcher.set_scale(self.scale)
+        self.launcher.set_bin("fixed", 6)
+        self.shuttle = self.launcher.find("**/launcher_shuttle")
+        self.shuttle_origin = self.shuttle.get_pos() if not self.shuttle.is_empty() else Vec3(0, 0, RAIL_PIVOT_Z)
+
         self.bird.set_bin("fixed", 7)
         self.effects.flames.set_bin("fixed", 8)
         self.back = bay.back.copy_to(self.room)
@@ -288,77 +260,54 @@ class Takeoff:
         self.doors = [door.copy_to(self.hall) for _ in range(2)]
         self.hall.set_shader(shader(VERT, FRAG), 10)
         self.hall.set_shader_input("plate", texture("hangar"))
-        self._rig(bay.bird, app.selected_bird.id)
 
-    def _rig(self, perched, species):
-        # Keep the flight torso throughout. Borrow the standing gear and
-        # folded wing covers from the selected model, about its actual hip.
-        self.fold = self.bird.attach_new_node("wing covers")
-        self.fold.set_p(-16)
-        self.joints = []
-        self.tail = []
-        self.panels = []
-        self.head = self.bird.find(f"**/{species}_head")
-        # Head pivots from the same skeletal frame as generate_blender_birds.
-        self.neck = Vec3(
-            0, *{"falcon": (0.61, 0.315), "eagle": (0.64, 0.335), "swallow": (0.695, 0.227)}[species]
+    def _rail_s(self, t: float) -> float:
+        """Catapult shuttle displacement along the +14 deg steel guide rails (meters, unscaled)."""
+        if t < self.COCK_START:
+            return 0.0
+        if t < self.FIRE_START:
+            cock = smooth((t - self.COCK_START) / (self.FIRE_START - self.COCK_START))
+            return self.COCK_OFFSET * cock
+        if t <= self.LIFTOFF:
+            u = (t - self.FIRE_START) / (self.LIFTOFF - self.FIRE_START)
+            return self.COCK_OFFSET + (self.MUZZLE_EXIT_S - self.COCK_OFFSET) * (u * u)
+        # Shuttle hits front rubber muzzle arrestor stops and damps slightly while bird flies free!
+        over = t - self.LIFTOFF
+        recoil = 0.045 * math.sin(min(math.pi, over * 9.0)) * math.exp(-over * 4.0)
+        return self.MUZZLE_EXIT_S - recoil
+
+    def _travel(self, t: float) -> float:
+        """Continuous Y position of the bird in `self.room` space across rail stroke -> free flight."""
+        if t <= self.LIFTOFF:
+            return self._rail_s(t) * self.scale * math.cos(self.pitch_rad)
+        dt = t - self.LIFTOFF
+        v_exit = (
+            2.0
+            * (self.MUZZLE_EXIT_S - self.COCK_OFFSET)
+            / (self.LIFTOFF - self.FIRE_START)
+            * self.scale
+            * math.cos(self.pitch_rad)
         )
-        body = perched.find(f"**/{species}_body")
-        self.height = body.get_z() if body else 0.66
-        self.scale = self.bird.get_sx()
-        self.gear = LandingGear(self.bird, self.height)
-        if not body:
-            return
-        covers = self.fold.attach_new_node("covers")
-        covers.set_z(-self.height)
-        for piece in body.get_parent().get_children():
-            name = piece.get_name()
-            if "_fold_wing_" in name or "_led_" in name or name in ("Cylinder", "Cylinder.001"):
-                piece.copy_to(covers)
-            else:
-                self.gear.attach(piece)
-        for feather in self.bird.find_all_matches(f"**/{species}_tail_*"):
-            self.tail.append((feather, feather.get_h()))
-        for side, suffix in ((-1, "L"), (1, "R")):
-            shoulder = self.bird.find("**/wing_pivot_" + suffix)
-            elbow = self.bird.find("**/elbow_pivot_" + suffix)
-            if shoulder and elbow:
-                self.joints.append((side, shoulder, elbow, shoulder.get_pos(), elbow.get_pos()))
-                for prefix in ("win_", "fled_", "wout_"):
-                    self.panels.append(self.bird.find("**/" + prefix + suffix))
+        u = min(1.0, dt / 2.0)
+        return self.y_exit + v_exit * dt + (self.state.speed - v_exit) * (2 * u**3 - u**4 + max(0.0, dt - 2.0))
 
-    def _travel(self, t):
-        # The initial kick and a short burn bring the bird to cruise.
-        dt = max(0.0, t - self.LIFTOFF)
-        u = min(1.0, dt / 2)
-        return 3.0 * dt + (self.state.speed - 3.0) * (2 * u**3 - u**4 + max(0.0, dt - 2))
-
-    def _wings(self, t):
-        # One mechanical deployment. Both spars lock before ignition.
-        lift = smooth((t - 0.84) / 0.44)
-        reach = smooth((t - 0.88) / 0.46)
-        spread = smooth((t - 0.76) / 0.48)
-        if reach < 1:
+    def _thruster(self, t: float) -> None:
+        if t < self.COCK_START:
             self.effects.drive.hide()
+            return
+        self.effects.drive.show()
+        if t < self.FIRE_START:
+            spool = 0.22 * smooth((t - self.COCK_START) / (self.FIRE_START - self.COCK_START))
+            self.effects.set_power(spool, t)
         else:
-            self.effects.drive.show()
-            fuel = smooth((t - 1.34) / 0.27) * (1 - smooth((t - 2.81) / 0.67))
-            self.effects.set_power(fuel, t)
-        for panel in self.panels:
-            panel.set_sy(0.042 + 0.958 * spread)
-        for side, shoulder, elbow, root, wrist in self.joints:
-            shoulder.set_x(root.x * (0.55 + 0.45 * spread))
-            elbow.set_y(wrist.y * (0.042 + 0.958 * spread))
-            sweep = (-94 + 21 * spread) * (1 - lift)
-            shoulder.set_hpr(side * sweep, 12 * (1 - lift), side * 10 * (1 - lift))
-            tip_sweep = 87 * (1 - reach) - 34 * math.sin(reach * math.pi)
-            tip_lift = 3 * (1 - reach)
-            elbow.set_hpr(self.bird, side * tip_sweep, 0, -side * tip_lift)
-        fan = smooth((t - 0.9) / 0.46) - smooth((t - 1.78) / 1.25)
-        for feather, base in self.tail:
-            feather.set_h(base + (base + 90) * 0.28 * fan)
+            burn = smooth((t - self.FIRE_START) / 0.16) * (1.0 - smooth((t - 2.85) / 0.70))
+            self.effects.set_power(burn, t)
 
-    def pose(self, t):
+    def pose(self, t: float) -> float:
+        rail_s = self._rail_s(t)
+        if not self.shuttle.is_empty():
+            self.shuttle.set_pos(self.shuttle_origin + self.rail_dir * rail_s)
+
         travel = self._travel(t)
         opening = smooth((t - 0.39) / 1.98)
         outside = smooth((travel - 11.0) / 18.0)
@@ -370,32 +319,31 @@ class Takeoff:
         if t > 0.59:
             self.back.hide()
 
-        crouch = smooth((t - 0.77) / 0.45)
-        push = min(1, max(0, (t - 1.22) / 0.14)) ** 2
-        rise = -0.189 * crouch + 0.206 * push
-        forward = -0.027 * crouch + 0.21 * push
         fly = max(0.0, t - self.LIFTOFF)
-        climb = 1 - max(0, 1 - fly / 1.84) ** 2
-        tuck = smooth(fly / 0.64)
-        settle = smooth((t - 2.12) / 1.05)
-        pitch = (
-            16 - 18 * crouch + 15 * smooth((t - 1.2) / 0.34) - 9 * tuck + (self.state.pitch_deg - 4) * settle
-        )
-        if self.head:
-            # Keep the bill level as the legs compress, then look into the glide.
-            self.head.set_p((6 - pitch) * (1 - tuck))
-            self.head.set_pos(self.neck - self.head.get_quat().xform(self.neck))
-        bank = 3.8 * (smooth(fly / 0.64) - smooth((fly - 0.64) / 0.77))
-        height = (self.height + rise) * self.scale
-        height += (3.8 - height) * climb
-        eye = self.room.get_pos() + Vec3(0, travel + forward * self.scale * (1 - tuck), height)
-        self.table.set_shader_input("heading", 0.0)
-        self.table.set_shader_input("contact", 1.0 - smooth(fly / 0.17))
-        self.gear.bend(pitch, forward, rise, tuck)
-        self._wings(t)
+        if t <= self.LIFTOFF:
+            height = self.pivot_h + rail_s * self.scale * math.sin(self.pitch_rad)
+            pitch = RAIL_PITCH_DEG
+            bank = 0.0
+        else:
+            v_z = (
+                2.0
+                * (self.MUZZLE_EXIT_S - self.COCK_OFFSET)
+                / (self.LIFTOFF - self.FIRE_START)
+                * self.scale
+                * math.sin(self.pitch_rad)
+            )
+            climb = 1.0 - max(0.0, 1.0 - fly / 1.84) ** 2
+            ballistic_z = self.z_exit + v_z * fly * math.exp(-fly * 1.4)
+            height = ballistic_z + (3.8 - ballistic_z) * climb
+            settle = smooth(fly / 1.35)
+            pitch = RAIL_PITCH_DEG * (1.0 - settle) + self.state.pitch_deg * settle
+            bank = 3.2 * (smooth(fly / 0.55) - smooth((fly - 0.55) / 0.80))
 
-        # Circle the perch, not the feet. Let the bird move ahead of the
-        # camera on takeoff, then settle into the same chase rig as free flight.
+        eye = self.room.get_pos() + Vec3(0.0, travel, height)
+        self.table.set_shader_input("heading", 0.0)
+        self.table.set_shader_input("contact", 1.0)
+        self._thruster(t)
+
         orbit = smooth(t / 1.97)
         self.lamps.set_h(self.start_h * (1 - orbit))
         amount = 1 - smooth((t - 3.42) / (self.DURATION - 3.42))
@@ -404,15 +352,17 @@ class Takeoff:
             self.bird.set_pos(eye)
             self.bird.set_hpr(0, pitch, bank)
             h = self.start_h * (1 - orbit)
-            look_up = smooth((t - 0.76) / 0.62) - smooth((t - 1.38) / 0.94)
-            p = -7.74 * (1 - settle) + (CHASE_PITCH + self.state.pitch_deg) * settle + 4.3 * look_up
+            settle_cam = smooth((t - 2.12) / 1.05)
+            look_up = smooth((t - 0.82) / 0.58) - smooth((t - 1.42) / 0.94)
+            p = -7.74 * (1 - settle_cam) + (CHASE_PITCH + self.state.pitch_deg) * settle_cam + 3.8 * look_up
             q = Quat()
-            q.set_hpr((h, self.state.pitch_deg * settle, 0))
+            q.set_hpr((h, self.state.pitch_deg * settle_cam, 0))
             lag = smooth(fly / 0.55) - smooth((fly - 0.55) / 1.28)
+            base_h = self.pivot_h
             offset = Vec3(
                 -0.47 * (1 - orbit),
-                -4.45 - 2.05 * orbit - 0.71 * lag,
-                (1.2 - height) * (1 - orbit) + 1.58 * orbit - 0.52 * lag,
+                -4.45 - 2.05 * orbit - 0.75 * lag,
+                (1.2 - base_h) * (1 - orbit) + 1.58 * orbit - 0.48 * lag,
             )
             self.cam.set_pos(eye + q.xform(offset))
             self.cam.set_hpr(h, p, 0)
@@ -423,20 +373,7 @@ class Takeoff:
     def destroy(self):
         self.lamps.set_h(0)
         self.effects.drive.show()
-        self.effects.set_power(0., 0.)
-        if self.head:
-            self.head.set_pos_hpr(0, 0, 0, 0, 0, 0)
+        self.effects.set_power(0.0, 0.0)
         self.bird.clear_bin()
         self.effects.flames.set_bin("transparent", 24)
-        self.gear.root.remove_node()
-        self.fold.remove_node()
         self.room.remove_node()
-        for panel in self.panels:
-            panel.set_sy(1)
-        for _, shoulder, elbow, root, wrist in self.joints:
-            shoulder.set_pos(root)
-            elbow.set_pos(wrist)
-            shoulder.set_hpr(0, 0, 0)
-            elbow.set_hpr(0, 0, 0)
-        for feather, base in self.tail:
-            feather.set_h(base)

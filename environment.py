@@ -21,7 +21,7 @@ from panda3d.core import (
     TransparencyAttrib,
 )
 
-from scene_builders import build_mechanical_bird
+from scene_builders import RAIL_PITCH_DEG, RAIL_PIVOT_Z, build_launch_port, build_mechanical_bird
 
 ASSETS = Path(__file__).resolve().parent / "assets" / "environment"
 
@@ -265,21 +265,28 @@ class Hangar:
         self.stage = self.root.attach_new_node("stage")
         self.table = turntable()
         self.table.reparent_to(self.stage)
+        self.mount = self.stage.attach_new_node("launch_mount")
+        self.launcher = build_launch_port()
+        self.launcher.reparent_to(self.mount)
         self.bird = None
         self.model_id = None
+        self.heading = 119.0
 
     def select(self, spec, bomb_count):
         if self.model_id != spec.id:
             if self.bird:
                 self.bird.remove_node()
             self.model_id = spec.id
-            self.bird = build_mechanical_bird(spec, bomb_count, perched=True)
-            self.bird.reparent_to(self.stage)
-            self.bird.set_scale({"falcon": 1.0, "eagle": 0.93, "swallow": 0.91}[spec.id])
+            self.bird = build_mechanical_bird(spec, bomb_count, perched=False)
+            self.bird.reparent_to(self.mount)
+            self.bird.set_pos(0.0, 0.0, RAIL_PIVOT_Z)
+            self.bird.set_p(RAIL_PITCH_DEG)
+            self.mount.set_scale(0.88)
             self.turn(119.0)
 
     def turn(self, angle):
-        self.bird.set_h(angle)
+        self.heading = angle
+        self.mount.set_h(angle)
         self.table.set_shader_input("heading", math.radians(angle))
 
     def layout(self, aspect, camera, lens):

@@ -493,26 +493,48 @@ def _make_flight_wing(
     return pivot
 
 
+RAIL_PITCH_DEG = 14.0
+RAIL_PIVOT_Z = 0.62
+
+
+def build_launch_port() -> NodePath:
+    """Load the 3D-modeled inclined UAV Catapult Launch Port (`launcher_port.glb`) with procedural fallback."""
+    port_mesh = _load_blender_glb("launcher_port.glb", as_actor=False)
+    if port_mesh is not None:
+        root = NodePath("launcher_port")
+        port_mesh.reparent_to(root)
+        return root
+
+    root = NodePath("launcher_port")
+    base = make_box("lp_base_fallback", 0.90, 0.90, 0.08, (0.08, 0.10, 0.13, 1.0))
+    base.set_pos(0.0, 0.0, 0.04)
+    base.reparent_to(root)
+    rail = root.attach_new_node("lp_rail_fallback")
+    rail.set_pos(0.0, 0.0, RAIL_PIVOT_Z)
+    rail.set_p(RAIL_PITCH_DEG)
+    trough = make_box("lp_trough_fallback", 0.52, 1.70, 0.28, (0.12, 0.15, 0.19, 1.0))
+    trough.set_pos(0.0, -0.10, -0.18)
+    trough.reparent_to(rail)
+    shuttle = root.attach_new_node("launcher_shuttle")
+    shuttle.set_pos(0.0, 0.0, RAIL_PIVOT_Z)
+    shuttle.set_p(RAIL_PITCH_DEG)
+    sled = make_box("lp_sled_fallback", 0.24, 0.26, 0.05, (0.20, 0.24, 0.29, 1.0))
+    sled.set_pos(0.0, 0.05, -0.20)
+    sled.reparent_to(shuttle)
+    return root
+
+
 def build_mechanical_bird(bird: BirdSpec, bomb_count: int, perched: bool = False) -> NodePath:
-    """Build a species-distinct mechanical bird using Blender .glb models (with procedural fallback)."""
-    _ = bomb_count  # Bombs are intentionally hidden externally per user request
+    """Build the legless EPP foam-board FPV camera bird using Blender .glb model (with procedural fallback)."""
+    _ = (bomb_count, perched)
 
     flight_mesh = _load_blender_glb(f"bird_{bird.id}_flight.glb", as_actor=False)
-    perched_mesh = _load_blender_glb(f"bird_{bird.id}_perched.glb", as_actor=False) if perched else None
-
-    if flight_mesh is not None and (not perched or perched_mesh is not None):
+    if flight_mesh is not None:
         root = NodePath(f"bird_{bird.id}")
         flight_mesh.reparent_to(root)
         flight_mesh.set_name("flight_mesh")
         root.set_python_tag("flight_mesh", flight_mesh)
-        if perched and perched_mesh is not None:
-            perched_mesh.reparent_to(root)
-            perched_mesh.set_name("perched_mesh")
-            perched_mesh.show()
-            flight_mesh.hide()
-            root.set_python_tag("perched_mesh", perched_mesh)
-        else:
-            flight_mesh.show()
+        flight_mesh.show()
         return root
 
     root = NodePath(f"bird_{bird.id}")
