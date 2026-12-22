@@ -97,10 +97,13 @@ void main(){
     vec3 across=cross(p3d_Normal,camera_world_position-p3d_Vertex.xyz);
     across/=max(length(across),.00001);
     vec4 v=p3d_Vertex;
-    v.xyz+=across*wing*(.030+.14*age+.24*age*age);
+    float depth=(p3d_ModelViewProjectionMatrix*v).w;
+    // Keep distant strands wide enough to sample between pixels.
+    float radius=max(.019+.082*age+.18*age*age,min(.12,.0021*depth));
+    v.xyz+=across*wing*radius;
     gl_Position=p3d_ModelViewProjectionMatrix*v;
     // Let the camera pass through the trail without a broad white stripe.
-    float visibility=smoothstep(3.,13.,gl_Position.w);
+    float visibility=smoothstep(2.,9.,gl_Position.w);
     ribbon=vec3(wing,age,(abs(p3d_MultiTexCoord0.x)-1.)*visibility);
 }
 """
@@ -224,7 +227,6 @@ class WingEffects:
         self.flames.set_bin("transparent", 24)
         self.flames.set_transparency(TransparencyAttrib.M_alpha)
         self.power = 0.0
-        self.vapor = 0.0
         self.trails = []
         tip, run = WINGS[species]
         self.flames.set_shader_input("back", Vec3(*(p[1] for p in run)))
@@ -272,12 +274,11 @@ class WingEffects:
         power = self.power + (float(state.is_boosting) - self.power) * (1.0 - math.exp(-dt * 13.0))
         self.set_power(power if power > 0.008 else 0.0, state.flight_seconds)
         load = max(abs(state.pitch_input), abs(state.roll_input), abs(state.yaw_input) * 1.5)
-        strength = max(self.power, min(1.0, (load - 0.16) / 0.49))
-        self.vapor = max(strength, self.vapor * math.exp(-dt / 0.14))
-        if self.vapor < 0.008:
-            self.vapor = 0.0
+        # Stop laying down a track when the load or boost ends. Existing
+        # sections keep their original position and fade independently.
+        strength = max(self.power if state.is_boosting else 0.0, min(1.0, (load - 0.16) / 0.49))
         for tip, trail in self.trails:
-            trail.update(self.world.get_relative_point(self.bird, tip), state.flight_seconds, self.vapor)
+            trail.update(self.world.get_relative_point(self.bird, tip), state.flight_seconds, strength)
 
     def destroy(self):
         for _, trail in self.trails:

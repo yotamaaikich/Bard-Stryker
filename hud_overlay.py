@@ -181,7 +181,7 @@ class GoggleHUD:
             self.run.setText(f"飛行距離    {state.distance_m / 1000:.2f} km")
             self.alert.setText("")
             self.readout.setText("自動ブースト" if state.auto_boost else "ブースト" if state.is_boosting else "")
-            self.status.setText("V  視点変更      Esc  一時停止")
+            self.status.setText("V  視点変更      C 長押し  軌跡      Esc  一時停止")
             return
         self.navigation.hide()
         self.supplies.show()

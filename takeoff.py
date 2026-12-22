@@ -23,6 +23,24 @@ class ChaseMotion:
         self.previous = None
         self.rate = Vec3(0)
         self.pullback = 0.0
+        self.track_heading = None
+
+    def show_track(self, cam, bird, held):
+        """Keep a level, world-fixed bearing while the pilot watches a pass."""
+        if not held:
+            self.track_heading = None
+            return
+        if self.track_heading is None:
+            self.track_heading = bird.get_h() + 62.0
+        # Leave room behind the aircraft without disturbing its transform
+        # or any of the wingtip samples on the two trails.
+        # Limit the offset to keep a vertical climb in frame on wide monitors.
+        vfov = cam.node().get_lens().get_fov().y
+        lead = min(7.5, 20.0 * math.tan(math.radians(vfov * 0.5)))
+        target = bird.get_pos() - bird.get_quat().get_forward() * lead
+        cam.set_hpr(self.track_heading, -14, 0)
+        cam.set_pos(target - cam.get_quat().get_forward() * 31.0)
+        bird.show()
 
     def update(self, attitude, boosting, dt):
         # Resolve the actual change of direction about the bird's local axes.
@@ -63,8 +81,9 @@ def follow_camera(cam, bird, eye, hpr, amount, motion=None, dt=0.0, boosting=Fal
         # Rise clear of the head before retreating. Moving the bird during a
         # view switch would leave a kink in both world-space ribbons.
         travel = amount * amount
-        distance = (6.5 + motion.pullback) * travel
-        lift += motion.pullback * 0.16 * travel
+        # Leave enough flight path in view to see both tip tracks through a turn.
+        distance = (9.5 + motion.pullback) * travel
+        lift += (0.35 + motion.pullback * 0.16) * travel
         bird.set_pos(eye)
         visible = amount > 0.26
     else:

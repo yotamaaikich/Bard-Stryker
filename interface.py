@@ -108,14 +108,29 @@ def word(parent, font, text, x, z, size, color=WHITE, align=TextNode.A_left, sha
     )
 
 
-def wing(parent, left, bottom, scale):
-    # Three feather tips, cut in the same direction as the logotype.
-    for coords in (
-        [(0, 0.35), (0.22, 0.70), (1.23, 0.98), (0.92, 0.70)],
-        [(0.08, 0.16), (0.23, 0.36), (0.87, 0.60), (0.65, 0.37)],
-        [(0.14, 0.01), (0.24, 0.16), (0.61, 0.29), (0.42, 0.09)],
+def lettering(parent, font, text, x, z, size, tracking, color=WHITE):
+    """Space the two title lines using the actual advances of the installed font."""
+    metrics = TextNode("title metrics")
+    metrics.set_font(font)
+    for char in text:
+        if not char.isspace():
+            word(parent, font, char, x, z, size, color)
+        metrics.set_text(char)
+        x += metrics.get_width() * size + tracking
+
+
+def paper_glider(parent):
+    """A folded wing seen edge-on, pointing towards the selected flight."""
+    plane = parent.attach_new_node("menu glider")
+    tip = (0.091, 0.012)
+    fold = (0.024, 0.001)
+    for points, color in (
+        ([(0, 0.024), tip, fold], (1.0, 0.94, 0.77, 1)),
+        ([fold, tip, (0.032, -0.025)], (0.98, 0.73, 0.35, 1)),
+        ([fold, (0.032, -0.025), (0.014, -0.013)], (0.61, 0.40, 0.18, 1)),
     ):
-        polygon(parent, [(left + x * scale, bottom + z * scale) for x, z in coords], [GOLD] * 4)
+        polygon(plane, points, [color] * 3)
+    return plane
 
 
 class Interface:
@@ -123,9 +138,16 @@ class Interface:
         self.app = app
         self.jp = app.font
         self.digits = load_font(app.loader, "bahnschrift.ttf", "arialbd.ttf", default=self.jp)
-        self.display = load_font(app.loader, "impact.ttf", "ARIALNB.TTF", default=self.digits)
+        self.mincho = load_font(app.loader, "yumindb.ttf", "msmincho.ttc", default=self.jp)
+        self.roman = load_font(app.loader, "times.ttf", "georgia.ttf", default=self.digits)
+        self.menu_font = load_font(app.loader, "YuGothM.ttc", "meiryo.ttc", default=self.jp)
         self.buttons = {}
         self.popup = None
+        self.focus = {}
+        self.cursor = None
+        for key, step in (("arrow_up", -1), ("arrow_down", 1), ("arrow_left", -1), ("arrow_right", 1)):
+            app.accept(key, self._move_focus, [step])
+        app.accept("enter", self._confirm)
 
     def clear(self, root):
         for button in self.buttons.pop(root, []):
@@ -135,6 +157,12 @@ class Interface:
     def button(
         self, root, title, x, z, w, h, command, primary=False, active=False, size=0.047, align=TextNode.A_left
     ):
+        if root == self.app.hangar_ui:
+            if title:
+                rect(root, x, z - h / 2, w, 0.0025, HAIR)
+            elif active:
+                rect(root, x, z - h / 2, w, h, (0.27, 0.36, 0.43, 0.22))
+            return self._menu_item(root, title, x, z, w, h, command, max(size, 0.052), primary)
         if primary:
             bg, over, fg = GOLD, (1.0, 0.81, 0.45, 1.0), INK
         else:
@@ -180,14 +208,65 @@ class Interface:
         self.popup = None if self.popup == panel else panel
         self.hangar()
 
+    def _menu_item(self, root, label, x, z, w, h, command, size, bold):
+        item = DirectButton(
+            parent=root,
+            text=label,
+            text_font=self.jp if bold else self.menu_font,
+            text_scale=size,
+            text_fg=(1, 1, 1, 1),
+            text_align=TextNode.A_left,
+            text_pos=(0.114, -size * 0.33),
+            pos=(x, 0, z),
+            frameSize=(0, w, -h / 2, h / 2),
+            relief=None,
+            command=command,
+            pressEffect=False,
+            rolloverSound=None,
+            clickSound=None,
+        )
+        items = self.buttons.setdefault(root, [])
+        item.bind(DGG.ENTER, self._select, [len(items)])
+        items.append(item)
+        return item
+
     def hangar(self):
         a, root = self.app, self.app.hangar_ui
+        self.cursor = None
         self.clear(root)
         step = a.hangar_step
+        # Continue the shade past the 16:9 menu area on tall or wide screens.
+        fade(root, -4, -2.15, -4, 4, 0.72, 0.72)
+        fade(root, -2.15, -0.34, -4, 4, 0.72, 0.0)
+        shade, edge = (0.89, -0.48) if step else (0.64, -0.67)
+        fade(root, -4, 4, -4, -1.02, shade, shade, True)
+        fade(root, -4, 4, -1.02, edge, shade, 0.0, True)
         if not step:
             self._title(root)
         else:
             self._setup(root, step)
+        self.cursor = paper_glider(root)
+        self.page = (step, self.popup)
+        default = -1 if step or self.popup == "free" else 0
+        self._select(self.focus.get(self.page, default))
+
+    def _select(self, index, event=None):
+        if self.cursor is None or self.app.mode != "HANGAR":
+            return
+        items = self.buttons[self.app.hangar_ui]
+        index %= len(items)
+        self.focus[self.page] = index
+        for i, item in enumerate(items):
+            item.set_color_scale(WHITE if i == index else (0.73, 0.79, 0.84, 1))
+        self.cursor.set_pos(items[index].get_pos())
+
+    def _move_focus(self, step):
+        if self.cursor is not None:
+            self._select(self.focus[self.page] + step)
+
+    def _confirm(self):
+        if self.cursor is not None and self.app.mode == "HANGAR":
+            self.buttons[self.app.hangar_ui][self.focus[self.page]]["command"]()
 
     def _title(self, root):
         a = self.app
@@ -198,46 +277,32 @@ class Interface:
         if self.popup:
             self._details(root, x, w)
             return
-        # Shear the condensed lettering around its own baseline.
-        logo = root.attach_new_node("bird striker")
-        logo.set_pos(x - 0.013, 0, 0.307)
-        logo.set_shear(0.0, 0.143, 0.0)
-        word(logo, self.display, "BIRD", 0, 0.247, 0.287)
-        word(logo, self.display, "STRIKER", 0, 0, 0.287)
-        wing(logo, 0.567, 0.248, 0.24)
-        word(root, self.jp, "バ ー ド ス ト ラ イ カ ー", x + 0.005, 0.207, 0.037, STEEL)
-        self.button(root, "出撃準備", x, 0.014, w, 0.146, a._next_hangar_step, primary=True, size=0.054)
-        for i, (label, cmd) in enumerate(
-            (
-                ("自由飛行", partial(self.toggle, "free")),
-                ("操作方法", partial(self.toggle, "controls")),
-                ("設定", partial(self.toggle, "settings")),
-                ("飛行記録", partial(self.toggle, "records")),
-                ("終了", a.userExit),
-            )
-        ):
-            z = -0.143 - i * 0.124
-            self.button(root, label, x, z, w, 0.121, cmd, active=i == 0)
-            rect(root, x, z - 0.062, w, 0.0025, HAIR)
-        word(root, self.jp, "最高記録", x, -0.848, 0.037, STEEL)
-        word(root, self.digits, f"{max(a.high_scores.values()):,}  pt", x + w, -0.85, 0.06, WHITE, RIGHT)
-        word(
-            root,
-            self.digits,
-            f"BS-0{a.bird_idx + 1}     {a.selected_bird.name_en}",
-            1.601,
-            -0.896,
-            0.04,
-            WHITE,
-            RIGHT,
-            True,
+        lettering(root, self.mincho, "バードストライカー", x - 0.009, 0.644, 0.155, -0.009)
+        lettering(root, self.roman, "BIRD STRIKER", x + 0.01, 0.528, 0.054, 0.026, STEEL)
+
+        entries = (
+            ("出撃準備", a._next_hangar_step),
+            ("自由飛行", partial(self.toggle, "free")),
+            ("操作方法", partial(self.toggle, "controls")),
+            ("設定", partial(self.toggle, "settings")),
+            ("飛行記録", partial(self.toggle, "records")),
+            ("終了", a.userExit),
         )
+        for i, (label, command) in enumerate(entries):
+            flight = i < 2
+            size = 0.068 if flight else 0.055
+            z = 0.235 - i * 0.145 if flight else -0.116 - (i - 2) * 0.129
+            self._menu_item(root, label, x - 0.009, z, 0.72, 0.128, command, size, flight)
+
+        word(root, self.menu_font, "最高記録", x, -0.85, 0.043, STEEL)
+        word(root, self.digits, f"{max(a.high_scores.values()):,}  pt", x + 0.237, -0.854, 0.063)
+        spec = f"BS-{a.bird_idx + 1:02}     {a.selected_bird.name_en}"
+        word(root, self.digits, spec, 1.57, -0.85, 0.044, STEEL, RIGHT)
 
     def _free_setup(self, root):
         a, x, w = self.app, -1.57, 1.05
-        word(root, self.jp, "自由飛行", x, 0.638, 0.093)
-        rect(root, x, 0.546, w, 0.005, GOLD)
-        word(root, self.jp, "電力無制限     輸送機・採点なし", x, 0.435, 0.043, STEEL)
+        word(root, self.mincho, "自由飛行", x, 0.638, 0.105)
+        word(root, self.menu_font, "電力無制限     輸送機・採点なし", x, 0.48, 0.046, STEEL)
         for i, (label, val_txt) in enumerate(
             (
                 ("機体", a.selected_bird.name_jp),
@@ -250,7 +315,7 @@ class Interface:
             word(root, self.jp, val_txt, x + w, z, 0.049, WHITE, RIGHT)
             rect(root, x, z - 0.046, w, 0.0025, HAIR)
         word(root, self.jp, "W / S  上下     A / D  ロール     Space  加速", x, -0.385, 0.04, STEEL)
-        word(root, self.jp, "S 長押し  宙返り      V・中央クリック  視点変更", x, -0.51, 0.044, GOLD)
+        word(root, self.jp, "S 長押し  宙返り     V  視点変更     C 長押し  軌跡", x, -0.51, 0.042, GOLD)
         self.button(root, "戻る", x, -0.746, 0.312, 0.153, partial(self.toggle, "free"), align=CENTER)
         self.button(
             root,
@@ -310,8 +375,7 @@ class Interface:
     def _details(self, root, x, w):
         a = self.app
         title = {"controls": "操作方法", "settings": "設定", "records": "飛行記録"}[self.popup]
-        word(root, self.jp, title, x, 0.648, 0.087)
-        rect(root, x, 0.55, w, 0.005, GOLD)
+        word(root, self.mincho, title, x, 0.638, 0.105)
         if self.popup == "settings":
             self.button(
                 root,
@@ -333,7 +397,7 @@ class Interface:
                 a._cycle_sensitivity,
                 active=True,
             )
-            word(root, self.jp, "マウスを中央に戻すと水平飛行に戻ります", x, -0.108, 0.039, STEEL)
+            word(root, self.menu_font, "マウスを中央に戻すと操舵が止まります", x, -0.108, 0.043, STEEL)
         elif self.popup == "controls":
             for i, (key, action) in enumerate(
                 (
@@ -344,9 +408,10 @@ class Interface:
                     ("Space・左長押し", "ブースト"),
                     ("右クリック", "通常は通過、自由は休止"),
                     ("V・中央クリック", "自由飛行の視点変更"),
+                    ("C 長押し", "自由飛行の軌跡を見る"),
                 )
             ):
-                z = 0.412 - 0.126 * i
+                z = 0.434 - 0.113 * i
                 word(root, self.jp, key, x, z, 0.04, STEEL)
                 word(root, self.jp, action, x + 0.385, z, 0.045)
             word(root, self.jp, "S 長押し  宙返り      Esc  一時停止", x, -0.534, 0.042, GOLD)
@@ -361,11 +426,8 @@ class Interface:
         b, load, cell = a.selected_bird, a.selected_bomb, a.selected_battery
         drain = compute_energy_drain_rate(b, load, False)
         boost_seconds = cell.capacity / compute_energy_drain_rate(b, load, True)
-        fade(root, -1.78, -0.26, -2.0, 2.0, 0.78, 0.0)
-        fade(root, -4, 4, -1.0, -0.48, 0.89, 0.0, True)
-        fade(root, -4, 4, -3.0, -1.0, 0.91, 0.89, True)
         title = ("搭載量", "バッテリー", "出撃確認")[step - 1]
-        word(root, self.jp, title, x, 0.635, 0.093)
+        word(root, self.mincho, title, x, 0.638, 0.105)
         word(root, self.digits, f"0{step}    /    03", x + w, 0.65, 0.047, STEEL, RIGHT)
         for i in range(3):
             rect(root, x + i * w / 3, 0.544, w / 3 - 0.012, 0.009, GOLD if i < step else HAIR)
@@ -383,8 +445,16 @@ class Interface:
                     name = item.name_jp.split(" ")[0] + f"     {item.capacity:.0f} Wh"
                     detail = f"スコア   ×{item.score_bonus:.2f}"
                 self.button(root, "", x, z, w, 0.21, partial(select, i), active=selection == i)
-                word(root, self.jp, name, x + 0.05, z + 0.014, 0.049)
-                word(root, self.jp, detail, x + 0.05, z - 0.058, 0.034, GOLD if i == selection else STEEL)
+                word(root, self.jp, name, x + 0.114, z + 0.014, 0.049)
+                word(
+                    root,
+                    self.menu_font,
+                    detail,
+                    x + 0.114,
+                    z - 0.058,
+                    0.038,
+                    GOLD if i == selection else STEEL,
+                )
                 rect(root, x, z - 0.106, w, 0.002, HAIR)
             if step == 2:
                 word(root, self.jp, f"連続ブースト   約 {boost_seconds:.1f} 秒", x, -0.326, 0.043, GOLD)

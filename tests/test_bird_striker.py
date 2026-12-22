@@ -665,6 +665,37 @@ def test_wings_lock_and_tip_trails_stay_in_world_space():
         assert all(trail.node.is_empty() for _, trail in fx.trails)
 
 
+def test_tip_tracks_remain_on_the_flown_path_after_turn_and_release():
+    from wing_fx import WingEffects
+
+    world = NodePath("flight")
+    bird = world.attach_new_node("airframe")
+    fx = WingEffects(bird, BIRD_SPECS[0].id, world)
+    state = FlightState(free_flight=True)
+    recorded = {trail: [] for _, trail in fx.trails}
+    for frame in range(60):
+        state.flight_seconds = frame / 60
+        state.is_boosting = frame < 40
+        angle = max(0, frame - 19)
+        bird.set_pos(-angle * angle * 0.01, frame, 120)
+        bird.set_hpr(angle, 0, -angle)
+        fx.update(state, 1 / 60)
+        for tip, trail in fx.trails:
+            if state.is_boosting:
+                recorded[trail].append(world.get_relative_point(bird, tip))
+            if frame == 19:
+                assert all(
+                    p.x == recorded[trail][0].x and p.z == recorded[trail][0].z
+                    for p, _, _ in trail._curve(state.flight_seconds)
+                )
+    for _, trail in fx.trails:
+        path = trail._curve(state.flight_seconds)
+        assert path[0][2] == 0
+        for tip in recorded[trail]:
+            assert any(p == tip and power > 0 for p, _, power in path)
+    fx.destroy()
+
+
 def test_panda3d_offscreen_smoke(tmp_path):
     from main import BirdStrikerApp
 
@@ -675,7 +706,21 @@ def test_panda3d_offscreen_smoke(tmp_path):
         assert app.hangar_step == 0
         assert app.selected_bird.id == "foam_bird"
         assert app.current_high_score == 0
-        app._next_hangar_step()  # -> Step 1 (Bomb)
+
+        def press(key):
+            app.messenger.send(key)
+
+        press("arrow_down")
+        press("enter")
+        assert app.ui.popup == "free"
+        press("escape")
+        assert app.ui.popup is None
+        press("arrow_up")
+        press("enter")
+        assert app.hangar_step == 1
+        press("escape")
+        assert app.hangar_step == 0
+        press("enter")
         assert app.hangar_step == 1
         app._select_bomb(2)
         app._next_hangar_step()  # -> Step 2 (Battery)
@@ -781,6 +826,15 @@ def test_panda3d_offscreen_smoke(tmp_path):
         assert app.mode == "FLIGHT" and app.takeoff is None
         assert (start - app.cam.get_pos()).length() <= app.selected_bird.base_speed * 0.05 + 0.1
         assert app.chase_bird_np.is_hidden() and app.hud.supplies.is_hidden()
+        watcher = app.mouseWatcherNode
+        app.mouseWatcherNode = Mock()
+        app.mouseWatcherNode.is_button_down.side_effect = lambda key: key == KeyboardButton.ascii_key("c")
+        app._flight_camera(1 / 60)
+        assert not app.third_person and not app.chase_bird_np.is_hidden()
+        assert (app.cam.get_pos() - app.chase_bird_np.get_pos()).length() > 20
+        app.mouseWatcherNode = watcher
+        app._flight_camera(1 / 60)
+        assert app.cam.get_pos() == app.chase_bird_np.get_pos() and app.chase_bird_np.is_hidden()
         app._toggle_view()
         app._on_left_down()
         app.taskMgr.step()

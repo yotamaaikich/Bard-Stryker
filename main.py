@@ -13,6 +13,7 @@ from direct.showbase.ShowBase import ShowBase
 from panda3d.core import (
     AmbientLight,
     DirectionalLight,
+    KeyboardButton,
     NodePath,
     Vec3,
     WindowProperties,
@@ -245,7 +246,12 @@ class BirdStrikerApp(ShowBase):
             self.third_person = not self.third_person
 
     def toggle_pause(self):
-        if self.mode == "FLIGHT":
+        if self.mode == "HANGAR":
+            if self.ui.popup:
+                self.ui.toggle(None)
+            elif self.hangar_step:
+                self._prev_hangar_step()
+        elif self.mode == "FLIGHT":
             self.mode = "PAUSED"
             self.controls.capture(False)
             self.is_boosting = False
@@ -742,10 +748,16 @@ class BirdStrikerApp(ShowBase):
             self.cam.set_x(self.cam.get_x() + self.rng.uniform(-shake, shake) * 0.55)
             self.cam.set_z(self.cam.get_z() + self.rng.uniform(-shake, shake) * 0.55)
         self.wing_fx.update(state, dt)
+        watch_track = bool(
+            state.free_flight
+            and self.mouseWatcherNode is not None
+            and self.mouseWatcherNode.is_button_down(KeyboardButton.ascii_key("c"))
+        )
+        self.chase_motion.show_track(self.cam, self.chase_bird_np, watch_track)
         target_fov = (92.0 if state.is_boosting else 78.0) - 12 * amount
         fov = self.camLens.get_fov()[0]
         self.camLens.set_fov(fov + (target_fov - fov) * (1.0 - math.exp(-7.0 * dt)))
-        self.hud.opacity(smooth(state.flight_seconds / 0.32))
+        self.hud.opacity(0.0 if watch_track else smooth(state.flight_seconds / 0.32))
         self._update_environment(dt)
 
     def _replay_camera(self, progress):
