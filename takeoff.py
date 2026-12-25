@@ -1,12 +1,18 @@
 """The moving camera and articulated bird share one continuous launch path."""
 
-from functools import lru_cache
 import math
 
-from panda3d.core import NodePath, Quat, TransparencyAttrib, Vec3
+from panda3d.core import Quat, Vec3
 
-from environment import COLOR, shader, texture
-from scene_builders import RAIL_PITCH_DEG, RAIL_PIVOT_Z, make_box
+from environment import (
+    HANGAR_CAM_DIST,
+    HANGAR_CAM_LATERAL,
+    HANGAR_CAM_LIFT,
+    HANGAR_CAM_PITCH,
+    HANGAR_DOOR_IDLE,
+    build_hangar_hall,
+)
+from scene_builders import RAIL_PITCH_DEG, RAIL_PIVOT_Z
 
 CHASE_PITCH = -6.0
 
@@ -101,132 +107,6 @@ def follow_camera(cam, bird, eye, hpr, amount, motion=None, dt=0.0, boosting=Fal
         bird.hide()
 
 
-VERT = """#version 130
-uniform mat4 p3d_ModelViewProjectionMatrix;
-in vec4 p3d_Vertex;
-in vec4 p3d_Color;
-in vec3 p3d_Normal;
-out vec3 local;
-out vec3 paint;
-out vec3 normal;
-void main(){
-    local=p3d_Vertex.xyz;
-    paint=p3d_Color.rgb;
-    normal=p3d_Normal;
-    gl_Position=p3d_ModelViewProjectionMatrix*p3d_Vertex;
-}
-"""
-
-FRAG = (
-    """#version 130
-in vec3 local;
-in vec3 paint;
-in vec3 normal;
-uniform sampler2D plate;
-uniform float opening;
-uniform float travel;
-"""
-    + COLOR
-    + """
-float line(float d, float w) {
-    return 1.-smoothstep(w, w+max(fwidth(d),.002), abs(d));
-}
-void main(){
-    vec3 p=local;
-    vec3 blue=vec3(.62,.78,.95);
-    float x=abs(p.x);
-    vec3 c=paint;
-    if(p.z < -.195 && normal.z>.9){
-        // Polished concrete, expansion joints and chipped paint.
-        vec2 uv=abs(fract(p.xy*vec2(.048,.066))-.5);
-        vec3 floorTex=texture(plate,vec2(.46+.68*uv.x,.011+uv.y*.37)).rgb;
-        float mottling=floorTex.g-.135;
-        float shine=exp(-pow(x*.165,2.))*(.14+.86*smoothstep(-4.,22.,p.y));
-        c=vec3(.037,.044,.055)+floorTex*.54+blue*shine*opening*(.57+mottling*1.65);
-        float slots=abs(fract(p.y*.25+.5)-.5);
-        float rail=line(x-3.85,.094)+line(x-4.10,.019);
-        float marks=line(x-2.19,.089)*line(slots-.23,.124);
-        c=mix(c,vec3(.73,.485,.183),(.45+mottling)*(rail+marks));
-        c*=1.-.52*max(line(slots,.002),line(fract(x*.22)-.5,.001));
-        c+=blue*exp(-abs(x-4.58)*3.)*(.34+mottling)*(.64+.36*cos(p.y*1.57));
-        c+=vec3(.68,.37,.13)*exp(-abs(x-9.6)*1.3)*(.14+mottling)*(.55+.45*cos(p.y*1.57));
-        c*=1.-.85*exp(-max(0.,length(p.xy)-1.14)*5.);
-        vec2 shadow=vec2(x*.72,(p.y-travel+.25)*1.05);
-        c*=1.-.46*exp(-dot(shadow,shadow));
-    }else if (paint.r < .54) {
-        vec2 uv=vec2((p.x+p.y)*.06,p.z*.064);
-        vec3 steel=texture(plate,vec2(.258,.32)+abs(fract(uv)-.5)*vec2(.64,.71)).rgb;
-        float relief=.5+.5*abs(dot(normal,normalize(vec3(.41,-.74,.65))));
-        c=paint*relief*.65+steel*.35;
-        c+=blue*.105*opening*smoothstep(12.,22.,p.y);
-        c+=vec3(.61,.37,.164)*exp(-abs(p.z-2.43)*1.87)*exp(-abs(fract(p.y*.25+.5)-.5)*10.);
-        c*=.56+.44*smoothstep(-.21,1.2,p.z);
-    }
-    gl_FragColor=vec4(linearLight(c),1.);
-}
-"""
-)
-
-
-def _beam(root, pos, size, rgb, roll=0):
-    node = make_box("structure", *size, (*rgb, 1))
-    node.reparent_to(root)
-    node.set_pos(*pos)
-    node.set_r(roll)
-
-
-@lru_cache(maxsize=1)
-def _bay():
-    """Batch static trusses, walls and runway separately from sliding doors."""
-    deck = NodePath("flight deck")
-    steel, dark = (0.206, 0.241, 0.28), (0.072, 0.086, 0.108)
-    white, amber = (0.9, 0.953, 1.0), (1.0, 0.68, 0.27)
-    _beam(deck, (0, 6, -0.31), (23, 36, 0.21), dark)
-    _beam(deck, (0, 6, 11), (23, 36, 0.5), dark)
-    _beam(deck, (0, -11, 5), (23, 0.5, 12), steel)
-    for x in range(-10, 11, 2):
-        _beam(deck, (x, -10.6, 5), (0.19, 0.31, 11), dark)
-    _beam(deck, (0, 22, 9.68), (23, 1.0, 2.8), steel)
-    _beam(deck, (0, 21.25, 8.44), (17, 0.45, 0.35), dark)
-    for side in (-1, 1):
-        _beam(deck, (11 * side, 6, 5.2), (0.36, 36, 11), steel)
-        _beam(deck, (9.5 * side, 22, 4.1), (4, 0.75, 8.8), steel)
-        _beam(deck, (7.77 * side, 21.3, 4.1), (0.47, 0.7, 8.6), dark)
-        for z in (0.32, 0.7, 5.75, 6.0, 9.2):
-            _beam(deck, (10.62 * side, 6, z), (0.21, 35, 0.155), dark)
-        for y in range(-8, 22, 4):
-            _beam(deck, (10.36 * side, y, 5), (0.48, 0.42, 10.5), dark)
-            _beam(deck, (10.05 * side, y, 5), (0.16, 0.73, 10.5), steel)
-            _beam(deck, (5.4 * side, y, 10.06), (10.95, 0.37, 0.5), steel)
-            _beam(deck, (8.94 * side, y, 8.42), (0.34, 0.38, 4.19), steel, -45 * side)
-            _beam(deck, (5.58 * side, y, 9.67), (3.1, 0.75, 0.32), dark)
-            _beam(deck, (5.58 * side, y, 9.48), (2.92, 0.55, 0.12), white)
-            _beam(deck, (10.76 * side, y + 2.0, 7.48), (0.12, 3.67, 2.7), (0.56, 0.68, 0.785))
-            for i in range(4):
-                _beam(deck, (10.59 * side, y + i, 7.48), (0.12, 0.086, 2.76), dark)
-            _beam(deck, (10.58 * side, y + 2, 7.18), (0.16, 4, 0.074), dark)
-            _beam(deck, (4.58 * side, y, -0.189), (0.23, 1.52, 0.05), dark)
-            _beam(deck, (4.58 * side, y, -0.157), (0.097, 1.33, 0.026), white)
-            _beam(deck, (9.87 * side, y, 2.43), (0.11, 0.11, 0.42), amber)
-            for z in (1.1, 3.24, 4.87):
-                _beam(deck, (10.58 * side, y + 2, z), (0.093, 4.0, 0.063), dark)
-        for z in range(8):
-            _beam(deck, (7.48 * side, 21.02, z + 0.28), (0.079, 0.21, 0.45), amber)
-    deck.flatten_strong()
-
-    door = NodePath("door")
-    _beam(door, (0, 0, 4.1), (7.56, 0.21, 8.6), steel)
-    for i in range(17):
-        _beam(door, (0, -0.159, i * 0.5), (7.55, 0.17, 0.074), dark)
-    for x in (-3.59, -1.59, 1.59, 3.59):
-        _beam(door, (x, -0.29, 4.12), (0.19, 0.18, 8.52), dark)
-    for x in (-3.58, 3.58):
-        for z in range(4):
-            _beam(door, (x, -0.4, z * 2 + 1), (0.09, 0.07, 1.17), amber)
-    door.flatten_strong()
-    return deck, door
-
-
 class Takeoff:
     """5.80 m Long-Rail UAV Catapult Launch (`発射口レール`) with C1-continuous flight & FPV camera merge."""
 
@@ -266,28 +146,15 @@ class Takeoff:
         self.room = app.world_root.attach_new_node("launch")
         self.room.set_pos(0, -self._travel(self.DURATION), self.state.pos[2] - self.END_HEIGHT)
         self.table = bay.table.copy_to(self.room)
-        self.table.set_bin("fixed", 6)
 
         self.launcher = bay.launcher.copy_to(self.room)
         self.launcher.set_scale(self.scale)
-        self.launcher.set_bin("fixed", 6)
         self.shuttle = self.launcher.find("**/launcher_shuttle")
         self.shuttle_origin = self.shuttle.get_pos() if not self.shuttle.is_empty() else Vec3(0, 0, RAIL_PIVOT_Z)
 
-        self.bird.set_bin("fixed", 7)
-        self.effects.flames.set_bin("fixed", 8)
-        self.back = bay.back.copy_to(self.room)
-        self.back.set_bin("fixed", 4)
-        self.back.set_transparency(TransparencyAttrib.M_alpha)
-        self.back.set_shader_input("aspect", app.get_aspect_ratio())
         self.start_fov = math.degrees(2 * math.atan(0.265 * max(app.get_aspect_ratio(), 1.78)))
         self.lens.set_near_far(0.08, 8500)
-        self.hall = self.room.attach_new_node("hall")
-        deck, door = _bay()
-        deck.copy_to(self.hall)
-        self.doors = [door.copy_to(self.hall) for _ in range(2)]
-        self.hall.set_shader(shader(VERT, FRAG), 10)
-        self.hall.set_shader_input("plate", texture("hangar"))
+        self.hall, self.doors = build_hangar_hall(self.room, opening=HANGAR_DOOR_IDLE)
 
     def _rail_s(self, t: float) -> float:
         """Catapult shuttle displacement along the 5.80 m steel guide rails (meters, unscaled)."""
@@ -349,15 +216,12 @@ class Takeoff:
             self.shuttle.set_pos(self.shuttle_origin + self.rail_dir * rail_s)
 
         travel = self._travel(t)
-        opening = smooth((t - 0.04) / 1.25)
+        opening = HANGAR_DOOR_IDLE + (1.0 - HANGAR_DOOR_IDLE) * smooth((t - 0.04) / 1.15)
         outside = smooth((travel - 13.0) / 16.0)
         self.hall.set_shader_input("opening", opening)
         self.hall.set_shader_input("travel", travel)
         for side, door in zip((-1, 1), self.doors):
-            door.set_pos(side * (3.78 + 7.75 * opening), 22, 0)
-        self.back.set_shader_input("opacity", 1.0 - smooth((t - 0.05) / 0.42))
-        if t > 0.48:
-            self.back.hide()
+            door.set_pos(side * (3.78 + 7.75 * opening), 22.0, 0.0)
 
         height = self._height(t, rail_s)
         fly = max(0.0, t - self.LIFTOFF)
@@ -397,19 +261,19 @@ class Takeoff:
             if self.FIRE_START < t < self.LIFTOFF
             else 0.0
         )
-        chase_dist = (4.45 + 1.45 * orbit + 2.25 * g_surge) * (1.0 - fpv)
+        chase_dist = (HANGAR_CAM_DIST + 1.45 * orbit + 2.25 * g_surge) * (1.0 - fpv)
         over_crest = 0.64 * (math.sin(math.pi * fpv) ** 0.85)
         chase_lift = (
-            (1.20 - self.pivot_h) * (1.0 - orbit) + 1.38 * orbit - 0.26 * g_surge
+            (HANGAR_CAM_LIFT - self.pivot_h) * (1.0 - orbit) + 1.38 * orbit - 0.26 * g_surge
         ) * (1.0 - fpv) + over_crest + rail_rumble
-        lateral_x = -0.47 * (1.0 - orbit) * (1.0 - fpv)
+        lateral_x = HANGAR_CAM_LATERAL * (1.0 - orbit) * (1.0 - fpv)
 
         aim_q = Quat()
         aim_q.set_hpr((h, pitch * 0.45 * orbit * (1.0 - fpv) + self.state.pitch_deg * fpv, 0.0))
         self.cam.set_pos(eye + aim_q.xform(Vec3(lateral_x, -chase_dist, chase_lift)))
 
         rail_glance = 5.4 * (smooth((t - 0.35) / 0.45) - smooth((t - 1.45) / 0.80))
-        chase_p = -7.74 * (1.0 - orbit) + (CHASE_PITCH + pitch * 0.72) * orbit + rail_glance
+        chase_p = HANGAR_CAM_PITCH * (1.0 - orbit) + (CHASE_PITCH + pitch * 0.72) * orbit + rail_glance
         cam_p = chase_p * (1.0 - fpv) + self.state.pitch_deg * fpv
         cam_r = -bank * 0.32 * (1.0 - fpv)
         self.cam.set_hpr(h, cam_p, cam_r)

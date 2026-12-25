@@ -138,8 +138,7 @@ class Interface:
         self.app = app
         self.jp = app.font
         self.digits = load_font(app.loader, "bahnschrift.ttf", "arialbd.ttf", default=self.jp)
-        self.mincho = load_font(app.loader, "yumindb.ttf", "msmincho.ttc", default=self.jp)
-        self.roman = load_font(app.loader, "times.ttf", "georgia.ttf", default=self.digits)
+        self.title_font = load_font(app.loader, "YuGothB.ttc", "meiryob.ttc", "msgothic.ttc", default=self.jp)
         self.menu_font = load_font(app.loader, "YuGothM.ttc", "meiryo.ttc", default=self.jp)
         self.buttons = {}
         self.popup = None
@@ -235,10 +234,10 @@ class Interface:
         self.cursor = None
         self.clear(root)
         step = a.hangar_step
-        # Continue the shade past the 16:9 menu area on tall or wide screens.
-        fade(root, -4, -2.15, -4, 4, 0.72, 0.72)
-        fade(root, -2.15, -0.34, -4, 4, 0.72, 0.0)
-        shade, edge = (0.89, -0.48) if step else (0.64, -0.67)
+        # Soft edge vignette behind the left menu while keeping the 3D bay visible.
+        fade(root, -4, -1.75, -4, 4, 0.42, 0.42)
+        fade(root, -1.75, -0.55, -4, 4, 0.42, 0.0)
+        shade, edge = (0.68, -0.52) if step else (0.38, -0.72)
         fade(root, -4, 4, -4, -1.02, shade, shade, True)
         fade(root, -4, 4, -1.02, edge, shade, 0.0, True)
         if not step:
@@ -277,8 +276,9 @@ class Interface:
         if self.popup:
             self._details(root, x, w)
             return
-        lettering(root, self.mincho, "バードストライカー", x - 0.009, 0.644, 0.155, -0.009)
-        lettering(root, self.roman, "BIRD STRIKER", x + 0.01, 0.528, 0.054, 0.026, STEEL)
+        lettering(root, self.title_font, "バードストライカー", x - 0.009, 0.655, 0.135, -0.004)
+        lettering(root, self.digits, "BIRD STRIKER", x + 0.005, 0.545, 0.044, 0.014, GOLD)
+        rect(root, x, 0.495, 0.56, 0.004, HAIR)
 
         entries = (
             ("出撃準備", a._next_hangar_step),
@@ -296,12 +296,10 @@ class Interface:
 
         word(root, self.menu_font, "最高記録", x, -0.85, 0.043, STEEL)
         word(root, self.digits, f"{max(a.high_scores.values()):,}  pt", x + 0.237, -0.854, 0.063)
-        spec = f"BS-{a.bird_idx + 1:02}     {a.selected_bird.name_en}"
-        word(root, self.digits, spec, 1.57, -0.85, 0.044, STEEL, RIGHT)
 
     def _free_setup(self, root):
         a, x, w = self.app, -1.57, 1.05
-        word(root, self.mincho, "自由飛行", x, 0.638, 0.105)
+        word(root, self.title_font, "自由飛行", x, 0.638, 0.098)
         word(root, self.menu_font, "電力無制限     輸送機・採点なし", x, 0.48, 0.046, STEEL)
         for i, (label, val_txt) in enumerate(
             (
@@ -375,7 +373,7 @@ class Interface:
     def _details(self, root, x, w):
         a = self.app
         title = {"controls": "操作方法", "settings": "設定", "records": "飛行記録"}[self.popup]
-        word(root, self.mincho, title, x, 0.638, 0.105)
+        word(root, self.title_font, title, x, 0.638, 0.098)
         if self.popup == "settings":
             self.button(
                 root,
@@ -427,7 +425,7 @@ class Interface:
         drain = compute_energy_drain_rate(b, load, False)
         boost_seconds = cell.capacity / compute_energy_drain_rate(b, load, True)
         title = ("搭載量", "バッテリー", "出撃確認")[step - 1]
-        word(root, self.mincho, title, x, 0.638, 0.105)
+        word(root, self.title_font, title, x, 0.638, 0.098)
         word(root, self.digits, f"0{step}    /    03", x + w, 0.65, 0.047, STEEL, RIGHT)
         for i in range(3):
             rect(root, x + i * w / 3, 0.544, w / 3 - 0.012, 0.009, GOLD if i < step else HAIR)
@@ -473,8 +471,6 @@ class Interface:
                 word(root, self.jp, key, x, z, 0.041, STEEL)
                 word(root, self.jp, value, x + w, z, 0.047, WHITE, RIGHT)
                 rect(root, x, z - 0.069, w, 0.0025, HAIR)
-            word(root, self.jp, "第七刑務所の重犯罪者が集団脱獄", x, -0.516, 0.042, GOLD)
-            word(root, self.jp, "自動輸送機の搭乗者は全員が脱獄犯", x, -0.606, 0.041, WHITE)
         self.button(root, "戻る", x, -0.769, 0.312, 0.153, a._prev_hangar_step, align=CENTER)
         self.button(
             root,
@@ -486,8 +482,6 @@ class Interface:
             a._next_hangar_step,
             primary=True,
         )
-        word(root, self.digits, "BS-01", -0.23, -0.753, 0.042, GOLD)
-        word(root, self.digits, b.name_en, -0.23, -0.872, 0.084)
         stats = (
             ("通常消費", f"{drain:.2f} Wh/s"),
             ("搭載量", f"{load.bomb_count}"),

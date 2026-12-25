@@ -13,6 +13,7 @@ from panda3d.core import (
     GeomVertexFormat,
     GeomVertexWriter,
     LineSegs,
+    Material,
     NodePath,
     Vec3,
 )
@@ -497,10 +498,33 @@ RAIL_PITCH_DEG = 12.5
 RAIL_PIVOT_Z = 0.72
 
 
+def _tone_down_launcher(port_mesh: NodePath) -> None:
+    """Strip SF cyan/amber LED accents from the rail so it reads as matte steel."""
+    for led in list(port_mesh.find_all_matches("**/lp_chevron_led_*")):
+        led.remove_node()
+
+    overrides = {
+        "lp_cyan_led": ((0.14, 0.15, 0.16, 1.0), 0.72, 0.25),
+        "lp_amber_led": ((0.22, 0.22, 0.21, 1.0), 0.76, 0.20),
+        "lp_amber": ((0.44, 0.34, 0.16, 1.0), 0.72, 0.18),
+        "lp_armor_dark": ((0.08, 0.085, 0.09, 1.0), 0.68, 0.42),
+        "lp_gunmetal": ((0.16, 0.165, 0.17, 1.0), 0.56, 0.52),
+    }
+    for mat in port_mesh.find_all_materials():
+        spec = overrides.get(mat.get_name())
+        if spec is not None:
+            color, rough, metal = spec
+            mat.set_base_color(color)
+            mat.set_emission((0.0, 0.0, 0.0, 1.0))
+            mat.set_roughness(rough)
+            mat.set_metallic(metal)
+
+
 def build_launch_port() -> NodePath:
     """Load the 3D-modeled 5.80 m inclined UAV Catapult Launch Port (`launcher_port.glb`) with procedural fallback."""
     port_mesh = _load_blender_glb("launcher_port.glb", as_actor=False)
     if port_mesh is not None:
+        _tone_down_launcher(port_mesh)
         root = NodePath("launcher_port")
         port_mesh.reparent_to(root)
         return root

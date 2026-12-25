@@ -23,7 +23,7 @@ from panda3d.core import (
 import simplepbr
 import airframe
 from interface import Interface, WIDTH, load_font, rect, fade, word, WHITE, STEEL, GOLD, HAIR, RIGHT, CENTER
-from environment import Hangar, WEATHER, build_sky, build_rain, apply_finish
+from environment import Hangar, HANGAR_HEADING_IDLE, WEATHER, build_sky, build_rain, apply_finish
 from takeoff import ChaseMotion, Takeoff, follow_camera, smooth
 from flight_ground import Terrain
 from flight_input import FlightInput
@@ -200,8 +200,8 @@ class BirdStrikerApp(ShowBase):
         self._light_scene()
 
     def _light_scene(self, weather=None, outside=1.0):
-        fill = (0.14, 0.18, 0.26)
-        colors = ((2.35, 2.48, 2.8), (3.0, 4.4, 6.0), (1.0, 0.69, 0.39))
+        fill = (0.16, 0.17, 0.19)
+        colors = ((2.25, 2.18, 2.02), (1.35, 1.55, 1.85), (0.62, 0.56, 0.48))
         if weather is not None:
             sun = {"CLEAR": 1.0, "RAIN_FOG": 0.43, "STORM": 0.31}[weather]
             daylight = (0.21, 0.265, 0.335) if weather == "CLEAR" else (0.119, 0.155, 0.20)
@@ -822,8 +822,8 @@ class BirdStrikerApp(ShowBase):
                 return task.cont
 
         if self.mode == "HANGAR":
-            amplitude = 2.2 if self.hangar_step == 0 else 10.5
-            desired = -38.0 + math.sin(task.time * 0.48) * amplitude
+            amplitude = 1.4 if self.hangar_step == 0 else 4.5
+            desired = HANGAR_HEADING_IDLE + math.sin(task.time * 0.42) * amplitude
             current = self.bay.heading
             self.bay.turn(current + (desired - current) * min(1.0, dt * 6.0))
             return task.cont
