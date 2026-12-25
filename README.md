@@ -1,54 +1,35 @@
 # BIRD STRIKER
 
-発泡スチロールの鳥型 FPV 機で暴風雨の市街地を飛ぶ、Panda3D 製のフライトゲームです。
+Panda3D で作ったフライトゲームです。
+発泡スチロールの鳥型 FPV 機を飛ばして、飛んでくる機体に突っ込みます。スコアを競う通常飛行と、電力無制限で飛び回れる自由飛行があります。
 
-![タイトル画面](docs/screenshots/title.jpg)
+![](docs/screenshots/title.jpg)
 
-## 遊び方（Windows）
+## 起動（Windows）
 
-Python 3.12（または 3.13）、もしくは `uv` が入っていれば動きます。
+Python 3.12（か 3.13）、または `uv` が必要です。
 
-1. [ZIP をダウンロード](https://github.com/yotamaaikich/Bard-Stryker/archive/refs/heads/main.zip)して解凍する
-2. フォルダ内の `play.bat` をダブルクリックする
-
-初回だけ `.venv` と必要パッケージのセットアップが自動で走ります。2 回目以降はそのまま起動します。
-
-## モード
-
-- **通常飛行**: 搭載量とバッテリーを選んで出撃し、飛んでくる機体への命中部位や速度でスコアを競います。
-- **自由飛行**: 電力無制限・採点なしで、滑空や宙返りを好きなだけ練習できるモードです。
-
-| 離陸 | 自由飛行 |
-|:---:|:---:|
-| ![](docs/screenshots/takeoff.jpg) | ![](docs/screenshots/free-flight.jpg) |
-
-| 旋回 | ブースト | 低空飛行 |
-|:---:|:---:|:---:|
-| ![](docs/screenshots/bank.jpg) | ![](docs/screenshots/city.jpg) | ![](docs/screenshots/street.jpg) |
+1. [ZIP](https://github.com/yotamaaikich/Bard-Stryker/archive/refs/heads/main.zip) を落として解凍
+2. `play.bat` をダブルクリック（初回だけ `.venv` の準備が走ります）
 
 ## 操作
 
-| 入力 | 動作 |
-| --- | --- |
-| マウス移動 | 操舵（中央に戻すと舵が戻る） |
-| W / S | 機首下げ / 上げ（S 長押しで宙返り） |
-| A / D | ロール |
-| Q / E | 旋回 |
-| 左クリック長押し / Space | ブースト |
-| 右クリック | 通常飛行: 機体をスルー / 自由飛行: ポーズ |
-| V / 中央クリック | 視点切替（自由飛行） |
-| C 長押し | 外カメラで翼端の軌跡を見る（自由飛行） |
-| Esc | 一時停止 / 戻る |
+- マウス移動 / `W` `A` `S` `D` / `Q` `E` : 操縦（`S` 長押しで宙返り）
+- 左クリック長押し / `Space` : ブースト
+- 右クリック : 機体をスルー（自由飛行中はポーズ）
+- `V` / 中央クリック : 視点切替（自由飛行）
+- `C` 長押し : 外カメラで軌跡を見る（自由飛行）
+- `Esc` : ポーズ / 戻る
 
-感度の変更や上下反転はタイトルの「設定」から変えられます。バッテリーが切れてもそのまま滑空できます。
-ハイスコアは同じフォルダの `highscore.json` に保存されます。
+## スクリーンショット
 
-## 開発・テスト
+![](docs/screenshots/takeoff.jpg)
+![](docs/screenshots/bank.jpg)
+![](docs/screenshots/free-flight.jpg)
+
+## 開発用
 
 ```powershell
-# 起動
 uv run --locked python main.py
-
-# テスト
 uv run --locked python -m pytest -q
 ```
