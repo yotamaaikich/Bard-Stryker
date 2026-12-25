@@ -6,48 +6,13 @@
 
 格納庫では、紙飛行機の印が選択中の項目を示します。マウスでクリックするか、矢印キーで移動して Enter で決定します。Esc で一つ前の画面に戻ります。
 
-## Windows で起動する（PowerShell）
+## Windows で起動する
 
-**起動コマンドは、`main.py` があるフォルダで PowerShell に入力します。** PowerShell を開き直したときも、最初にこのフォルダに移動してください。
+Python 3.12（または 3.13）、もしくは `uv` を用意し、[ゲーム本体の ZIP](https://github.com/yotamaaikich/Bard-Stryker/archive/refs/heads/main.zip) をダウンロードして展開します。Python 3.12 で動作を確認しています。VR ヘッドセットや Blender は不要です。
 
-初めて遊ぶ場合は、Python 3.12 または 3.13 を用意し、[ゲーム本体の ZIP](https://github.com/yotamaaikich/Bard-Stryker/archive/refs/heads/codex/improve-bird-models.zip) をダウンロードして展開します。Python 3.12 で動作を確認しています。VR ヘッドセットや Blender は不要です。
-
-### ゲームのフォルダで PowerShell を開く
-
-1. エクスプローラーで、`main.py` と `requirements.txt` が並んでいるフォルダを開きます。
-2. 上部のアドレスバーをクリックし、`powershell` と入力して Enter を押します。
-3. 開いた PowerShell の `PS …>` の右側に、コマンドを 1 行ずつ貼り付けて Enter を押します。初めての方は「初回だけ必要な準備」から、準備済みの方は「ゲームを起動する」から進めてください。
-
-### 初回だけ必要な準備
-
-次の 2 行を順に実行します。Python 3.13 を使う場合は、1 行目の `-3.12` を `-3.13` に変えてください。
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
-
-### ゲームを起動する
-
-初回の準備が終わったら、次の 1 行で起動します。**2 回目以降は、ゲームのフォルダで PowerShell を開いて、この 1 行だけ実行します。**
-
-```powershell
-.\.venv\Scripts\python.exe main.py
-```
-
-### 別の場所で PowerShell を開いた場合
-
-準備済みなら、次の 2 行でフォルダの移動と起動ができます。1 行目の `C:\Games\Bard-Stryker` は例です。引用符の中を、`main.py` があるフォルダのアドレスバーからコピーしたパスに置き換えてください。
-
-```powershell
-Set-Location -LiteralPath "C:\Games\Bard-Stryker"
-.\.venv\Scripts\python.exe main.py
-```
-
-起動できないときは、PowerShell で `Test-Path .\main.py` を実行してください。
-
-- `False` なら、`main.py` があるフォルダに移動してください。
-- `True` でも `.venv\Scripts\python.exe` が見つからない場合は、そのフォルダで初回の準備を行ってください。
+1. 展開したフォルダ内の **`play.bat`** をダブルクリックします。
+2. 初回は仮想環境（`.venv`）の作成と必要なパッケージのインストールが自動で行われ、そのままゲームが起動します。
+3. 2 回目以降も **`play.bat`** をダブルクリックするだけで起動できます。
 
 ## 飛行モード
 
@@ -109,9 +74,9 @@ Set-Location -LiteralPath "C:\Games\Bard-Stryker"
 
 ## 開発とテスト
 
-Python と Panda3D で動作します。3D モデルは [assets/models](assets/models/)、格納庫・空・地表の画像は [assets/environment](assets/environment/) に同梱しています。モデルの生成スクリプトは [tools](tools/) にあります。
+Python と Panda3D で動作します。3D モデルは [assets/models](assets/models/)、格納庫・空・地表の画像は [assets/environment](assets/environment/) に同梱しています。
 
-`uv` を使う場合も、`main.py` と `pyproject.toml` があるフォルダで PowerShell を開き、目的のコマンドを実行します。
+リポジトリ直下でコマンドを実行する場合（`uv`）：
 
 ```powershell
 # ゲームを起動
@@ -119,4 +84,12 @@ uv run --locked python main.py
 
 # 飛行ロジックと画面遷移をテスト
 uv run --locked python -m pytest -q
+```
+
+標準の `venv` を使う場合：
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe main.py
 ```
